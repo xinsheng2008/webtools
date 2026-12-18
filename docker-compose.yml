@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  webtools:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: webtools:latest
+    container_name: webtools
+    restart: unless-stopped
+    ports:
+      - "60019:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - WEBTOOLS_ENV=production
+      - PYTHONUNBUFFERED=1
+    deploy:
+      resources:
+        limits:
+          memory: 256M

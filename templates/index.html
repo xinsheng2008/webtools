@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+
+{% block title %}控制台大厅 - WebTools{% endblock %}
+
+{% block content %}
+<div x-data="dashboardTools()" class="space-y-6">
+
+  <!-- 欢迎横幅 -->
+  <div class="card bg-gradient-to-r from-primary to-secondary text-primary-content shadow-lg">
+    <div class="card-body p-6 md:p-8">
+      <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div class="space-y-1">
+          <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">WebTools 仪表盘</h1>
+          <p class="text-primary-content/80 text-sm max-w-xl">
+            专为 VPS 打造的高效轻量工具集成平台。支持多模块热插拔、SQLite 统一存储、低资源占用与优雅的 Web 操作体验。
+          </p>
+        </div>
+        <div class="flex gap-2">
+          <button @click="$dispatch('open-command-palette')" class="btn btn-neutral btn-sm shadow font-normal text-xs gap-2">
+            <i data-lucide="search" class="w-4 h-4"></i>
+            <span>快速搜索 (Ctrl+K)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 概览指标卡片 -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+    <div class="stat bg-base-100 rounded-2xl shadow-sm border border-base-200 p-4">
+      <div class="stat-figure text-primary">
+        <i data-lucide="blocks" class="w-6 h-6"></i>
+      </div>
+      <div class="stat-title text-xs">已集成工具</div>
+      <div class="stat-value text-2xl font-mono text-primary">{{ tools|length }}</div>
+      <div class="stat-desc text-[11px]">模块化热插拔</div>
+    </div>
+
+    <div class="stat bg-base-100 rounded-2xl shadow-sm border border-base-200 p-4">
+      <div class="stat-figure text-secondary">
+        <i data-lucide="folder-tree" class="w-6 h-6"></i>
+      </div>
+      <div class="stat-title text-xs">工具分类</div>
+      <div class="stat-value text-2xl font-mono text-secondary">{{ categories|length }}</div>
+      <div class="stat-desc text-[11px]">分组清晰分类</div>
+    </div>
+
+    <div class="stat bg-base-100 rounded-2xl shadow-sm border border-base-200 p-4">
+      <div class="stat-figure text-accent">
+        <i data-lucide="database" class="w-6 h-6"></i>
+      </div>
+      <div class="stat-title text-xs">存储引擎</div>
+      <div class="stat-value text-2xl font-mono text-accent">SQLite</div>
+      <div class="stat-desc text-[11px]">单文件无配置</div>
+    </div>
+
+    <div class="stat bg-base-100 rounded-2xl shadow-sm border border-base-200 p-4">
+      <div class="stat-figure text-success">
+        <i data-lucide="cpu" class="w-6 h-6"></i>
+      </div>
+      <div class="stat-title text-xs">宿主架构</div>
+      <div class="stat-value text-2xl font-mono text-success">ARM/x86</div>
+      <div class="stat-desc text-[11px]">常驻约 35MB 内存</div>
+    </div>
+  </div>
+
+  <!-- 工具大厅头部与即时搜索筛选 -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-lg font-bold">所有工具</h2>
+      <span class="badge badge-sm badge-neutral" x-text="filtered.length + ' 个'"></span>
+    </div>
+    <div class="w-full sm:w-72">
+      <div class="relative">
+        <input 
+          type="text" 
+          x-model="search"
+          placeholder="即时过滤工具名称或描述..." 
+          class="input input-sm input-bordered w-full pr-8 text-xs"
+        />
+        <i data-lucide="search" class="w-4 h-4 absolute right-2.5 top-2 text-base-content/40"></i>
+      </div>
+    </div>
+  </div>
+
+  <!-- 工具卡片网格列表 -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+    <template x-for="tool in filtered" :key="tool.id">
+      <div class="card bg-base-100 border border-base-200 hover:border-primary/50 shadow-sm hover:shadow-md transition-all duration-200 group flex flex-col justify-between">
+        <div class="card-body p-5 space-y-3">
+          <!-- 卡片顶栏 -->
+          <div class="flex justify-between items-start">
+            <div class="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold group-hover:scale-105 transition-transform">
+              <i :data-lucide="tool.icon" class="w-6 h-6"></i>
+            </div>
+            <span class="badge badge-sm badge-ghost text-[10px] font-medium" x-text="tool.category"></span>
+          </div>
+
+          <!-- 卡片信息 -->
+          <div class="space-y-1">
+            <h3 class="card-title text-base font-bold group-hover:text-primary transition-colors" x-text="tool.name"></h3>
+            <p class="text-xs text-base-content/70 line-clamp-2 leading-relaxed" x-text="tool.description"></p>
+          </div>
+
+          <!-- 标签展示 -->
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            <template x-for="tag in (tool.tags || [])" :key="tag">
+              <span class="badge badge-outline badge-xs text-[10px] text-base-content/60" x-text="tag"></span>
+            </template>
+          </div>
+        </div>
+
+        <!-- 卡片操作底栏 -->
+        <div class="px-5 py-3 bg-base-200/40 border-t border-base-200 flex justify-between items-center text-xs">
+          <span class="text-[11px] font-mono text-base-content/50" x-text="'v' + tool.version"></span>
+          <a :href="tool.url_prefix" class="btn btn-primary btn-xs gap-1 font-normal">
+            <span>进入工具</span>
+            <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          </a>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <!-- 空结果提示 -->
+  <div x-show="filtered.length === 0" class="text-center py-16 bg-base-100 rounded-2xl border border-dashed border-base-300" style="display: none;">
+    <i data-lucide="search-x" class="w-12 h-12 mx-auto text-base-content/30 mb-3"></i>
+    <h3 class="text-sm font-medium text-base-content/70">没有找到匹配的工具</h3>
+    <p class="text-xs text-base-content/40 mt-1">请尝试更换搜索关键字</p>
+  </div>
+</div>
+
+<script>
+  function dashboardTools() {
+    return {
+      search: '',
+      tools: window.__WEBTOOLS_TOOLS__ || [],
+      init() {
+        if (!this.tools || this.tools.length === 0) {
+          try {
+            const el = document.getElementById('webtools-tools-data');
+            if (el && el.textContent.trim()) {
+              this.tools = JSON.parse(el.textContent);
+            }
+          } catch (e) {
+            console.error('Failed to parse tools data in dashboardTools:', e);
+          }
+        }
+      },
+      get filtered() {
+        if (!this.search || !this.search.trim()) return this.tools || [];
+        const q = this.search.trim().toLowerCase();
+        return (this.tools || []).filter(t => {
+          const nameMatch = t.name && t.name.toLowerCase().includes(q);
+          const catMatch = t.category && t.category.toLowerCase().includes(q);
+          const descMatch = t.description && t.description.toLowerCase().includes(q);
+          return nameMatch || catMatch || descMatch;
+        });
+      }
+    };
+  }
+
+  document.addEventListener('alpine:init', () => {
+    Alpine.data('dashboardTools', dashboardTools);
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,234 @@
+<!-- 局部刷新的作物收益数据表片段 (partials/crop_table.html) -->
+<div id="crop-table-container">
+
+  {% if alert %}
+  <div class="alert alert-{{ alert.type }} text-xs shadow-md mb-4 flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <i data-lucide="check-circle" class="w-4 h-4"></i>
+      <span>{{ alert.msg }}</span>
+    </div>
+    <button onclick="this.parentElement.remove()" class="btn btn-ghost btn-xs">✕</button>
+  </div>
+  {% endif %}
+
+  <!-- 效益决策概览卡片区 -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+    <div class="bg-base-100 rounded-xl p-3 border border-base-200 shadow-sm flex items-center justify-between">
+      <div>
+        <div class="text-[11px] text-base-content/60 flex items-center gap-1">
+          <span>👑 基础时薪冠军</span>
+          <span class="badge badge-neutral badge-xs">常规土地</span>
+        </div>
+        {% if stats.top_base %}
+        <div class="text-base font-bold text-primary mt-0.5">{{ stats.top_base.name }}</div>
+        <div class="text-[11px] font-mono text-primary font-semibold">
+          ${{ "%.4f" | format(stats.top_base.hourly_revenue) }}/h
+          <span class="text-base-content/50 font-normal">({{ stats.top_base.growth_time_str }}h)</span>
+        </div>
+        {% else %}
+        <div class="text-sm text-base-content/40">-</div>
+        {% endif %}
+      </div>
+      <i data-lucide="trophy" class="w-7 h-7 text-primary/30"></i>
+    </div>
+
+    <div class="bg-base-100 rounded-xl p-3 border border-base-200 shadow-sm flex items-center justify-between">
+      <div>
+        <div class="text-[11px] text-base-content/60 flex items-center gap-1">
+          <span>⚡ 升级地块时薪王</span>
+          <span class="badge badge-success badge-xs text-white">0.6x周期 + 3x+2产量</span>
+        </div>
+        {% if stats.top_upgraded %}
+        <div class="text-base font-bold text-success mt-0.5">{{ stats.top_upgraded.name }}</div>
+        <div class="text-[11px] font-mono text-success font-semibold">
+          ${{ "%.4f" | format(stats.top_upgraded.upgraded_hourly_revenue) }}/h
+          <span class="text-base-content/50 font-normal">({{ stats.top_upgraded.upgraded_time_str }}h / {{ stats.top_upgraded.upgraded_yield }}个)</span>
+        </div>
+        {% else %}
+        <div class="text-sm text-base-content/40">-</div>
+        {% endif %}
+      </div>
+      <i data-lucide="zap" class="w-7 h-7 text-success/40"></i>
+    </div>
+
+    <div class="bg-base-100 rounded-xl p-3 border border-base-200 shadow-sm flex items-center justify-between">
+      <div>
+        <div class="text-[11px] text-base-content/60 flex items-center gap-1">
+          <span>⏱️ 短周期升级之王</span>
+          <span class="badge badge-ghost badge-xs">≤4h</span>
+        </div>
+        {% if stats.top_short %}
+        <div class="text-base font-bold text-accent mt-0.5">{{ stats.top_short.name }}</div>
+        <div class="text-[11px] font-mono text-accent font-semibold">
+          ${{ "%.4f" | format(stats.top_short.upgraded_hourly_revenue) }}/h
+          <span class="text-base-content/50 font-normal">({{ stats.top_short.upgraded_time_str }}h / {{ stats.top_short.upgraded_yield }}个)</span>
+        </div>
+        {% else %}
+        <div class="text-sm text-base-content/40">-</div>
+        {% endif %}
+      </div>
+      <i data-lucide="clock" class="w-7 h-7 text-accent/40"></i>
+    </div>
+
+    <div class="bg-base-100 rounded-xl p-3 border border-base-200 shadow-sm flex items-center justify-between">
+      <div>
+        <div class="text-[11px] text-base-content/60">行情与公式联动</div>
+        <div class="text-xs font-mono text-base-content/80 truncate max-w-[120px]" title="{{ stats.last_filename or '无' }}">
+          {{ stats.last_filename or '已载入 31 种作物' }}
+        </div>
+        <div class="text-[10px] text-base-content/50">
+          {% if stats.up_count is defined %}
+          <span class="text-error">▲ {{ stats.up_count }}</span> / <span class="text-success">▼ {{ stats.down_count }}</span>
+          {% endif %}
+        </div>
+      </div>
+      <i data-lucide="file-spreadsheet" class="w-7 h-7 text-base-content/20"></i>
+    </div>
+  </div>
+
+  <!-- 核心收益测算表格 -->
+  <div class="overflow-x-auto bg-base-100 rounded-2xl border border-base-200 shadow-sm">
+    <table class="table table-zebra table-sm w-full whitespace-nowrap">
+      <thead>
+        <tr class="bg-base-200/60 text-xs font-bold text-base-content/70">
+          <th class="py-3 px-4">作物名称</th>
+          <th class="text-center px-2">类别</th>
+          <th class="text-center px-3">基础周期</th>
+          <th class="text-center bg-success/10 text-success font-extrabold px-3">升级后时间 (0.6x)</th>
+          <th class="text-right px-3">基础产量</th>
+          <th class="text-right bg-success/10 text-success font-extrabold px-3">升级后产量 (3x+2)</th>
+          <th class="text-right px-3">单位现价</th>
+          <th class="text-right bg-primary/5 text-primary font-bold px-3">单次收益 (升级 / 基础)</th>
+          <th class="text-right px-3">基础时薪 ($/h)</th>
+          <th class="text-right bg-success/10 text-success font-extrabold px-3">升级后时薪 ($/h)</th>
+          <th class="text-center px-3">操作</th>
+        </tr>
+      </thead>
+      <tbody class="text-xs">
+        {% for c in crops %}
+        <tr class="hover:bg-base-200/50 transition-colors">
+          <!-- 作物名称与代号 -->
+          <td class="px-4 py-2 font-medium">
+            <div class="flex items-center gap-2.5">
+              <div class="avatar placeholder">
+                <div class="bg-primary/10 text-primary rounded-lg w-7 h-7 text-xs font-bold flex items-center justify-center shrink-0">
+                  {{ c.name[0] }}
+                </div>
+              </div>
+              <div class="min-w-0">
+                <div class="font-bold text-base-content flex items-center gap-1.5 whitespace-nowrap">
+                  <span>{{ c.name }}</span>
+                  {% if c.is_vip %}
+                  <span class="badge badge-warning badge-xs text-[9px] text-white shrink-0 whitespace-nowrap">VIP</span>
+                  {% endif %}
+                </div>
+                <div class="text-[10px] font-mono text-base-content/40 uppercase whitespace-nowrap">{{ c.slug or c.name }}</div>
+              </div>
+            </div>
+          </td>
+
+          <!-- 分类 -->
+          <td class="text-center px-2">
+            <span class="badge badge-xs {{ 'badge-warning badge-outline' if c.is_vip else 'badge-ghost' }} text-[10px] whitespace-nowrap px-2 py-0.5 h-auto">
+              {{ c.category }}
+            </span>
+          </td>
+
+          <!-- 基础生产周期 -->
+          <td class="text-center font-mono whitespace-nowrap px-3">
+            <span>{{ c.growth_time_str }} 小时</span>
+          </td>
+
+          <!-- 升级后时间 (原周期 x 0.6) -->
+          <td class="text-center font-mono bg-success/5 font-bold text-success whitespace-nowrap px-3">
+            <div class="inline-flex items-center justify-center gap-1.5">
+              <span>{{ c.upgraded_time_str }} 小时</span>
+              <span class="badge badge-success badge-xs text-[9px] text-white py-0 px-1 font-normal whitespace-nowrap">-40%</span>
+            </div>
+          </td>
+
+          <!-- 基础净产量 -->
+          <td class="text-right font-mono text-base-content/70 whitespace-nowrap px-3">
+            <span>{{ c.net_yield }} 个</span>
+          </td>
+
+          <!-- 升级后产量 (净产量 * 3 + 2) -->
+          <td class="text-right font-mono bg-success/5 font-bold text-success whitespace-nowrap px-3">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              <span>{{ c.upgraded_yield }} 个</span>
+              <span class="badge badge-success badge-outline badge-xs text-[9px] py-0 px-1 font-mono whitespace-nowrap">3x+2</span>
+            </div>
+          </td>
+
+          <!-- 单位现价与涨跌 -->
+          <td class="text-right font-mono whitespace-nowrap px-3">
+            <div class="font-bold text-base-content leading-tight">${{ "%.2f" | format(c.price) }}</div>
+            {% if c.change_rate %}
+            <div class="mt-0.5 flex justify-end">
+              {{ c.change_rate | change_badge | safe }}
+            </div>
+            {% endif %}
+          </td>
+
+          <!-- 单次收益 (升级产值 / 基础产值) -->
+          <td class="text-right font-mono bg-primary/5 whitespace-nowrap px-3">
+            <div class="font-bold text-sm text-primary leading-tight">
+              ${{ "%.2f" | format(c.upgraded_revenue) }}
+            </div>
+            <div class="text-[10px] text-base-content/50 font-normal mt-0.5">
+              基础: ${{ "%.2f" | format(c.single_revenue) }}
+            </div>
+          </td>
+
+          <!-- 基础每小时收益 ($/h) -->
+          <td class="text-right font-mono whitespace-nowrap px-3">
+            <div class="font-semibold text-base-content/80">
+              ${{ "%.4f" | format(c.hourly_revenue) }}/h
+            </div>
+          </td>
+
+          <!-- 升级后每小时收益 ($/h) (包含0.6x周期与3x+2产出效果) -->
+          <td class="text-right font-mono bg-success/5 whitespace-nowrap px-3">
+            <div class="inline-block px-2 py-0.5 rounded-md bg-success text-success-content font-bold text-xs shadow-xs leading-tight">
+              ${{ "%.4f" | format(c.upgraded_hourly_revenue) }}/h
+            </div>
+            <div class="text-[9px] text-success font-medium mt-0.5">
+              {{ c.hourly_multiplier }}x 效率
+            </div>
+          </td>
+
+          <!-- 操作按钮 -->
+          <td class="text-center whitespace-nowrap px-3">
+            <div class="flex items-center justify-center gap-1">
+              <button 
+                onclick="loadCropIntoCalculator('{{ c.name }}', {{ c.price }}, {{ c.growth_time }}, {{ c.upgraded_time }})"
+                class="btn btn-ghost btn-xs text-primary hover:bg-primary/10 gap-0.5"
+                title="载入测算器试算"
+              >
+                <i data-lucide="calculator" class="w-3.5 h-3.5"></i>
+                <span>试算</span>
+              </button>
+              <button 
+                hx-get="/tools/farm/api/history-modal?crop={{ c.name }}"
+                hx-target="#history-modal-container"
+                class="btn btn-ghost btn-xs text-base-content/60 hover:bg-base-200 gap-0.5"
+                title="查看明细与公式"
+              >
+                <i data-lucide="line-chart" class="w-3.5 h-3.5"></i>
+                <span>明细</span>
+              </button>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="11" class="text-center py-12 text-base-content/40">
+            <i data-lucide="sprout" class="w-10 h-10 mx-auto opacity-30 mb-2"></i>
+            <p>未找到符合条件的作物数据，请尝试调整搜索词或分类筛选</p>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>

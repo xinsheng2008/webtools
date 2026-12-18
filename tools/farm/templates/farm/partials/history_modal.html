@@ -1,0 +1,134 @@
+<!-- 作物收益测算明细与历史轨迹弹窗 (partials/history_modal.html) -->
+<dialog id="history_dialog" class="modal modal-open">
+  <div class="modal-box max-w-xl bg-base-100 p-6 rounded-2xl shadow-2xl border border-base-200 space-y-4">
+    <div class="flex justify-between items-center pb-3 border-b border-base-200">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
+          <i data-lucide="sprout" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h3 class="font-bold text-base">【{{ crop }}】生产周期与收益模型</h3>
+            {% if crop_info and crop_info.is_vip %}
+            <span class="badge badge-warning badge-xs text-white">VIP专属</span>
+            {% else %}
+            <span class="badge badge-neutral badge-xs">非VIP</span>
+            {% endif %}
+          </div>
+          <p class="text-xs text-base-content/50">对应 Farming_Crop_Yield_Analysis.xlsx 核心测算逻辑</p>
+        </div>
+      </div>
+      <button onclick="document.getElementById('history-modal-container').innerHTML = ''" class="btn btn-sm btn-circle btn-ghost">✕</button>
+    </div>
+
+    {% if crop_info %}
+    <!-- 收益测算核心参数面板 -->
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 p-3 bg-base-200/50 rounded-xl text-xs font-mono">
+      <div class="space-y-0.5">
+        <div class="text-[10px] text-base-content/50 font-sans">基础周期</div>
+        <div class="font-bold text-sm text-base-content">{{ crop_info.growth_time_str }}h</div>
+      </div>
+      <div class="space-y-0.5">
+        <div class="text-[10px] text-success font-sans font-bold">升级时间 (0.6x)</div>
+        <div class="font-bold text-sm text-success">{{ crop_info.upgraded_time_str }}h</div>
+      </div>
+      <div class="space-y-0.5">
+        <div class="text-[10px] text-base-content/50 font-sans">基础产量</div>
+        <div class="font-bold text-sm text-base-content">{{ crop_info.net_yield }} 个</div>
+      </div>
+      <div class="space-y-0.5">
+        <div class="text-[10px] text-success font-sans font-bold">升级产量 (3x+2)</div>
+        <div class="font-bold text-sm text-success">{{ crop_info.upgraded_yield }} 个</div>
+      </div>
+      <div class="space-y-0.5">
+        <div class="text-[10px] text-base-content/50 font-sans">单位现价</div>
+        <div class="font-bold text-sm text-primary">${{ "%.2f" | format(crop_info.price) }}</div>
+      </div>
+    </div>
+
+    <!-- 基础土地 vs 升级后土地测算对比 -->
+    <div class="space-y-2">
+      <div class="text-xs font-bold text-base-content/80 flex items-center gap-1.5">
+        <i data-lucide="calculator" class="w-3.5 h-3.5 text-primary"></i>
+        <span>土地升级前后收益与效率对比:</span>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <!-- 常规基础地块 -->
+        <div class="p-3.5 bg-base-100 rounded-xl border border-base-200 space-y-2">
+          <div class="font-bold text-base-content flex justify-between items-center">
+            <span>🌱 基础常规土地</span>
+            <span class="badge badge-ghost badge-xs font-mono">{{ crop_info.growth_time_str }}h 周期</span>
+          </div>
+          <div class="text-[11px] text-base-content/70 space-y-1 font-mono">
+            <div>收获产量: <strong>{{ crop_info.net_yield }} 个</strong></div>
+            <div>单次产值: <strong class="text-base-content">${{ "%.2f" | format(crop_info.single_revenue) }}</strong></div>
+            <div>基础时薪: <strong class="text-primary font-bold">${{ "%.4f" | format(crop_info.hourly_revenue) }}/h</strong></div>
+          </div>
+        </div>
+
+        <!-- 升级后土地 -->
+        <div class="p-3.5 bg-success/5 rounded-xl border border-success/30 space-y-2">
+          <div class="font-bold text-success flex justify-between items-center">
+            <span>⚡ 升级土地 (0.6x时间 + 3x+2产量)</span>
+            <span class="badge badge-success badge-xs text-white font-mono">{{ crop_info.upgraded_time_str }}h</span>
+          </div>
+          <div class="text-[11px] text-base-content/70 space-y-1 font-mono">
+            <div>升级产量: <strong class="text-success">{{ crop_info.upgraded_yield }} 个</strong> <span class="text-[10px] text-success/70">(3x+2)</span></div>
+            <div>单次产值: <strong class="text-success">${{ "%.2f" | format(crop_info.upgraded_revenue) }}</strong></div>
+            <div>升级时薪: <strong class="text-success font-bold">${{ "%.4f" | format(crop_info.upgraded_hourly_revenue) }}/h</strong> <span class="badge badge-success badge-xs text-white py-0 px-1 font-normal">{{ crop_info.hourly_multiplier }}x</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- 历史价格走势 -->
+    <div class="space-y-1.5">
+      <div class="text-xs font-bold text-base-content/80 flex items-center gap-1.5">
+        <i data-lucide="history" class="w-3.5 h-3.5 text-primary"></i>
+        <span>历史价格波动记录 (farm_price_history 表):</span>
+      </div>
+
+      <div class="max-h-40 overflow-y-auto border border-base-200 rounded-xl">
+        {% if history %}
+        <table class="table table-xs w-full font-mono">
+          <thead class="sticky top-0 bg-base-200 text-base-content/60">
+            <tr>
+              <th>入库时间</th>
+              <th>网页时间</th>
+              <th class="text-right">记录单价 ($)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for h in history %}
+            <tr class="hover:bg-base-200/50">
+              <td class="text-base-content/70">{{ h.created_at }}</td>
+              <td class="text-base-content/60">{{ h.source_update_time or '-' }}</td>
+              <td class="text-right font-bold text-primary">${{ "%.2f" | format(h.price) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="text-center py-6 text-base-content/40 text-xs">
+          <p>暂无多期历史价格记录</p>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="modal-action border-t border-base-200 pt-3 flex justify-between items-center">
+      <span class="text-[11px] text-base-content/40 font-mono">WebTools 收益测算引擎</span>
+      <button onclick="document.getElementById('history-modal-container').innerHTML = ''" class="btn btn-sm btn-ghost">关闭</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button onclick="document.getElementById('history-modal-container').innerHTML = ''">close</button>
+  </form>
+</dialog>
+<script>
+  if (window.lucide && window.lucide.createIcons) {
+    lucide.createIcons();
+  }
+</script>

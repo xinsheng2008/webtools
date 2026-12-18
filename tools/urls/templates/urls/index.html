@@ -1,0 +1,1227 @@
+{% extends "base.html" %}
+
+{% block title %}网址批量管理器 - WebTools{% endblock %}
+
+{% block head %}
+<style>
+  /* 评级左侧色条与轻量背景增强 */
+  .rating-accent-最好 { border-left: 4px solid #f59e0b !important; }
+  .rating-accent-好   { border-left: 4px solid #10b981 !important; }
+  .rating-accent-一般 { border-left: 4px solid #3b82f6 !important; }
+  .rating-accent-差   { border-left: 4px solid #ef4444 !important; }
+  .disabled-site-row { opacity: 0.55; }
+</style>
+{% endblock %}
+
+{% block content %}
+<!-- 初始数据 JSON 缓存 -->
+<script id="url-categories-data" type="application/json">
+  {{ url_categories_json | safe }}
+</script>
+<script id="url-sites-data" type="application/json">
+  {{ sites_json | safe }}
+</script>
+
+<div class="space-y-5" x-data="urlManagerApp()" x-init="initData()">
+
+  <!-- 1. 面包屑与顶部状态 -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs breadcrumbs text-base-content/60">
+    <ul>
+      <li><a href="/" class="hover:text-primary">控制台大厅</a></li>
+      <li>{{ manifest.category }}</li>
+      <li class="font-bold text-base-content">{{ manifest.name }}</li>
+    </ul>
+
+    <!-- 实时 SQLite 同步状态胶囊 -->
+    <div class="flex items-center gap-2 px-2.5 py-1 rounded-full bg-base-100 border border-base-200 shadow-xs text-[11px]">
+      <span class="relative flex h-2 w-2">
+        <span class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" :class="isSyncing ? 'bg-warning' : 'bg-success'"></span>
+        <span class="relative inline-flex rounded-full h-2 w-2" :class="isSyncing ? 'bg-warning' : 'bg-success'"></span>
+      </span>
+      <span class="font-medium" x-text="syncStatusText">SQLite 即时同步就绪</span>
+      <span class="text-base-content/40 font-mono text-[10px]" x-show="lastSyncTime" x-text="lastSyncTime"></span>
+    </div>
+  </div>
+
+  <!-- 2. 工具主横幅与快速操作栏 -->
+  <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-base-100 p-5 rounded-2xl border border-base-200 shadow-sm">
+    <div class="flex items-center gap-3.5">
+      <div class="w-12 h-12 rounded-xl bg-primary text-primary-content flex items-center justify-center shadow-md">
+        <i data-lucide="{{ manifest.icon }}" class="w-6 h-6"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-xl font-bold">{{ manifest.name }}</h1>
+          <span class="badge badge-primary badge-outline badge-xs font-mono">v{{ manifest.version }}</span>
+          <span class="badge badge-success badge-xs">SQLite 原生持久化</span>
+        </div>
+        <p class="text-xs text-base-content/60 mt-0.5">{{ manifest.description }}</p>
+      </div>
+    </div>
+
+    <!-- 核心快捷操作按钮组 -->
+    <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+      <!-- 一键打开下拉组 -->
+      <div class="join shadow-sm">
+        <button 
+          class="btn btn-success btn-sm text-white join-item gap-1.5 font-medium"
+          :disabled="isOpening || enabledSitesCount === 0"
+          @click="openAllEnabled(false)"
+          title="按 150ms 间隔批量在后台打开所有已启用的网址"
+        >
+          <i data-lucide="play" class="w-4 h-4"></i>
+          <span x-text="isOpening ? '正在批量打开...' : `一键打开全部启用 (${enabledSitesCount})`">一键打开全部启用</span>
+        </button>
+        <div class="dropdown dropdown-end join-item">
+          <button tabindex="0" class="btn btn-success btn-sm text-white px-2 border-l border-white/20 join-item">
+            <i data-lucide="chevron-down" class="w-4 h-4"></i>
+          </button>
+          <ul tabindex="0" class="dropdown-content z-20 menu p-2 shadow-lg bg-base-100 border border-base-200 rounded-box w-52 text-xs">
+            <li>
+              <button @click="openAllEnabled(true)" :disabled="filteredEnabledCount === 0">
+                <i data-lucide="filter" class="w-3.5 h-3.5 text-primary"></i>
+                <span>仅打开当前筛选 (<b x-text="filteredEnabledCount"></b>)</span>
+              </button>
+            </li>
+            <li>
+              <button @click="openSelected()" :disabled="selectedIds.length === 0">
+                <i data-lucide="check-square" class="w-3.5 h-3.5 text-secondary"></i>
+                <span>打开勾选的网址 (<b x-text="selectedIds.length"></b>)</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 添加网址按钮 -->
+      <button class="btn btn-primary btn-sm gap-1.5 shadow-sm font-medium" @click="showAddSiteModal()">
+        <i data-lucide="plus" class="w-4 h-4"></i>
+        <span>添加网址</span>
+      </button>
+
+      <!-- 管理分类按钮 -->
+      <button class="btn btn-outline btn-sm gap-1.5" @click="showCategoryManagerModal()">
+        <i data-lucide="tags" class="w-4 h-4"></i>
+        <span>管理分类</span>
+      </button>
+
+      <!-- 备份与恢复下拉菜单 -->
+      <div class="dropdown dropdown-end">
+        <button tabindex="0" class="btn btn-ghost btn-sm border border-base-200 gap-1">
+          <i data-lucide="folder-archive" class="w-4 h-4"></i>
+          <span>数据备份</span>
+          <i data-lucide="chevron-down" class="w-3 h-3 opacity-60"></i>
+        </button>
+        <ul tabindex="0" class="dropdown-content z-20 menu p-2 shadow-lg bg-base-100 border border-base-200 rounded-box w-48 text-xs">
+          <li>
+            <a href="/tools/urls/export/json" target="_blank" class="flex items-center gap-2">
+              <i data-lucide="download" class="w-3.5 h-3.5 text-success"></i>
+              <span>导出备份 JSON</span>
+            </a>
+          </li>
+          <li>
+            <button @click="showImportModal()" class="flex items-center gap-2">
+              <i data-lucide="upload" class="w-3.5 h-3.5 text-info"></i>
+              <span>导入本地 JSON...</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. 指标统计数据看板 -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">网址总数</p>
+        <p class="text-xl font-bold font-mono mt-0.5" x-text="sites.length">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+        <i data-lucide="globe" class="w-4 h-4"></i>
+      </div>
+    </div>
+
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">已启用网址</p>
+        <p class="text-xl font-bold font-mono text-success mt-0.5" x-text="enabledSitesCount">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-success/10 text-success flex items-center justify-center">
+        <i data-lucide="check-circle" class="w-4 h-4"></i>
+      </div>
+    </div>
+
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">已配置分类</p>
+        <p class="text-xl font-bold font-mono text-secondary mt-0.5" x-text="categories.length">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-secondary/10 text-secondary flex items-center justify-center">
+        <i data-lucide="folder" class="w-4 h-4"></i>
+      </div>
+    </div>
+
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">当前显示</p>
+        <p class="text-xl font-bold font-mono text-info mt-0.5" x-text="filteredSites.length">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-info/10 text-info flex items-center justify-center">
+        <i data-lucide="eye" class="w-4 h-4"></i>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 分类胶囊标签快捷筛选 -->
+  <div class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
+    <button 
+      class="btn btn-xs rounded-full font-normal px-3 transition-all"
+      :class="selectedCategory === 'all' ? 'btn-primary font-bold shadow-xs' : 'btn-ghost bg-base-100 border border-base-200 text-base-content/70'"
+      @click="selectedCategory = 'all'"
+    >
+      <span>全部</span>
+      <span class="badge badge-xs ml-1" :class="selectedCategory === 'all' ? 'badge-primary-content text-primary' : 'badge-ghost'" x-text="sites.length"></span>
+    </button>
+
+    <template x-for="cat in categories" :key="cat">
+      <button 
+        class="btn btn-xs rounded-full font-normal px-3 transition-all whitespace-nowrap"
+        :class="selectedCategory === cat ? 'btn-primary font-bold shadow-xs' : 'btn-ghost bg-base-100 border border-base-200 text-base-content/70'"
+        @click="selectedCategory = cat"
+      >
+        <span x-text="cat"></span>
+        <span class="badge badge-xs ml-1" :class="selectedCategory === cat ? 'badge-primary-content text-primary' : 'badge-ghost'" x-text="countCategory(cat)"></span>
+      </button>
+    </template>
+
+    <button 
+      class="btn btn-xs rounded-full font-normal px-2.5 transition-all whitespace-nowrap"
+      :class="selectedCategory === 'uncategorized' ? 'btn-primary font-bold shadow-xs' : 'btn-ghost bg-base-100 border border-base-200 text-base-content/50'"
+      @click="selectedCategory = 'uncategorized'"
+      x-show="countCategory('') > 0"
+    >
+      <span>未分类</span>
+      <span class="badge badge-xs ml-1" :class="selectedCategory === 'uncategorized' ? 'badge-primary-content text-primary' : 'badge-ghost'" x-text="countCategory('')"></span>
+    </button>
+  </div>
+
+  <!-- 5. 搜索过滤与批量操作工具条 -->
+  <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 bg-base-100 p-3 rounded-xl border border-base-200 shadow-xs">
+    <!-- 左侧搜索与下拉筛选 -->
+    <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+      <div class="relative w-full sm:w-64">
+        <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40"></i>
+        <input 
+          type="text" 
+          placeholder="搜索名称、主要网址、备注..." 
+          class="input input-sm input-bordered w-full pl-9 text-xs"
+          x-model="searchQuery"
+        />
+        <button 
+          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-base-content/40 hover:text-base-content" 
+          x-show="searchQuery" 
+          @click="searchQuery = ''"
+        >
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+
+      <!-- 评级筛选 -->
+      <select class="select select-sm select-bordered text-xs" x-model="selectedRating">
+        <option value="all">所有评级</option>
+        <option value="最好">最好 (金色)</option>
+        <option value="好">好 (绿色)</option>
+        <option value="一般">一般 (蓝色)</option>
+        <option value="差">差 (红色)</option>
+      </select>
+
+      <!-- 状态筛选 -->
+      <select class="select select-sm select-bordered text-xs" x-model="statusFilter">
+        <option value="all">全部状态</option>
+        <option value="enabled">仅看已启用</option>
+        <option value="disabled">仅看已禁用</option>
+      </select>
+    </div>
+
+    <!-- 右侧批量操作栏 (多选时激活) -->
+    <div class="flex items-center gap-2 w-full md:w-auto justify-between md:justify-end">
+      <div class="text-xs text-base-content/60" x-show="selectedIds.length > 0">
+        已选中 <b class="text-primary font-mono" x-text="selectedIds.length"></b> 项
+      </div>
+
+      <div class="flex items-center gap-1.5" x-show="selectedIds.length > 0">
+        <button class="btn btn-xs btn-outline btn-success" @click="batchToggleSelected(true)" title="批量启用勾选项">
+          <i data-lucide="check" class="w-3 h-3"></i>
+          <span>批量启用</span>
+        </button>
+        <button class="btn btn-xs btn-outline btn-warning" @click="batchToggleSelected(false)" title="批量禁用勾选项">
+          <i data-lucide="ban" class="w-3 h-3"></i>
+          <span>批量禁用</span>
+        </button>
+        <button class="btn btn-xs btn-outline btn-error" @click="batchDeleteSelected()" title="批量删除勾选项">
+          <i data-lucide="trash-2" class="w-3 h-3"></i>
+          <span>删除</span>
+        </button>
+        <button class="btn btn-xs btn-ghost text-base-content/60" @click="selectedIds = []">取消选择</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. 核心网址数据展示表格 -->
+  <div class="bg-base-100 rounded-2xl border border-base-200 shadow-sm overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table table-sm w-full">
+        <thead class="bg-base-200/60 text-base-content/70 text-xs border-b border-base-200">
+          <tr>
+            <th class="w-10 text-center">
+              <input 
+                type="checkbox" 
+                class="checkbox checkbox-xs rounded-sm checkbox-primary" 
+                :checked="isAllSelected" 
+                @change="toggleSelectAll($event)"
+              />
+            </th>
+            <th class="w-14 text-center">启用</th>
+            <th class="min-w-[170px]">网站名称 / 评级</th>
+            <th class="min-w-[200px]">主要网址</th>
+            <th class="min-w-[130px]">备注</th>
+            <th class="w-24">分类</th>
+            <th class="w-24 text-center">签到游戏</th>
+            <th class="w-20 text-center">L站</th>
+            <th class="w-28 text-center">操作</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-base-200 text-xs">
+          <template x-for="site in filteredSites" :key="site.id">
+            <tr 
+              class="hover:bg-base-200/40 transition-colors"
+              :class="[
+                'rating-accent-' + site.rating,
+                !site.enabled ? 'disabled-site-row bg-base-200/20' : ''
+              ]"
+            >
+              <!-- 勾选复选框 -->
+              <td class="text-center">
+                <input 
+                  type="checkbox" 
+                  class="checkbox checkbox-xs rounded-sm checkbox-primary" 
+                  :value="site.id" 
+                  x-model="selectedIds"
+                />
+              </td>
+
+              <!-- 即时启用切换 Switch -->
+              <td class="text-center">
+                <input 
+                  type="checkbox" 
+                  class="toggle toggle-success toggle-xs" 
+                  :checked="site.enabled" 
+                  @change="toggleSiteEnabled(site)"
+                  title="点击即时持久化保存到 SQLite"
+                />
+              </td>
+
+              <!-- 网站名称与评级徽章 -->
+              <td>
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-base-content text-sm" :class="!site.enabled ? 'line-through text-base-content/40' : ''" x-text="site.name"></span>
+                  <span 
+                    class="badge badge-xs font-bold text-[10px] py-2 px-1.5 rounded-md border"
+                    :class="getRatingBadgeClass(site.rating)"
+                    x-text="site.rating"
+                  ></span>
+                </div>
+              </td>
+
+              <!-- 主要网址与快捷复制 -->
+              <td>
+                <div class="flex items-center gap-1.5 group max-w-[260px]">
+                  <a 
+                    :href="site.url" 
+                    target="_blank" 
+                    rel="noopener noreferrer" 
+                    class="link link-primary link-hover truncate font-mono text-[11px]"
+                    :class="!site.enabled ? 'opacity-50' : ''"
+                    :title="site.url"
+                    x-text="site.url"
+                  ></a>
+                  <button 
+                    class="btn btn-ghost btn-xs p-1 text-base-content/30 opacity-0 group-hover:opacity-100 transition-opacity" 
+                    @click="copyToClipboard(site.url)"
+                    title="复制主要网址"
+                  >
+                    <i data-lucide="copy" class="w-3 h-3"></i>
+                  </button>
+                </div>
+              </td>
+
+              <!-- 备注 -->
+              <td class="max-w-[160px] truncate text-base-content/60" :title="site.notes" x-text="site.notes || '-'"></td>
+
+              <!-- 分类标签 -->
+              <td>
+                <template x-if="site.category">
+                  <span 
+                    class="badge badge-sm badge-ghost text-[11px] font-medium border border-base-200"
+                    x-text="site.category"
+                  ></span>
+                </template>
+                <template x-if="!site.category">
+                  <span class="text-base-content/30 italic text-[11px]">未分类</span>
+                </template>
+              </td>
+
+              <!-- 签到游戏网址 -->
+              <td class="text-center">
+                <template x-if="site.gameUrl">
+                  <a 
+                    :href="site.gameUrl" 
+                    target="_blank" 
+                    rel="noopener noreferrer" 
+                    class="btn btn-xs btn-ghost text-info gap-1 font-normal"
+                    :title="site.gameUrl"
+                  >
+                    <span>进入</span>
+                    <i data-lucide="external-link" class="w-3 h-3"></i>
+                  </a>
+                </template>
+                <template x-if="!site.gameUrl">
+                  <span class="text-base-content/20">-</span>
+                </template>
+              </td>
+
+              <!-- L站网址 -->
+              <td class="text-center">
+                <template x-if="site.lUrl">
+                  <a 
+                    :href="site.lUrl" 
+                    target="_blank" 
+                    rel="noopener noreferrer" 
+                    class="btn btn-xs btn-ghost text-secondary gap-1 font-normal"
+                    :title="site.lUrl"
+                  >
+                    <span>L站</span>
+                    <i data-lucide="external-link" class="w-3 h-3"></i>
+                  </a>
+                </template>
+                <template x-if="!site.lUrl">
+                  <span class="text-base-content/20">-</span>
+                </template>
+              </td>
+
+              <!-- 操作区 -->
+              <td class="text-center">
+                <div class="flex items-center justify-center gap-1">
+                  <button 
+                    class="btn btn-ghost btn-xs text-base-content/60 hover:text-primary" 
+                    @click="showEditSiteModal(site)"
+                    title="编辑网址"
+                  >
+                    <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button 
+                    class="btn btn-ghost btn-xs text-base-content/60 hover:text-error" 
+                    @click="showDeleteConfirmModal(site)"
+                    title="删除网址"
+                  >
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </template>
+
+          <!-- 空数据状态 -->
+          <tr x-show="filteredSites.length === 0">
+            <td colspan="9" class="py-14 text-center text-base-content/50">
+              <div class="flex flex-col items-center justify-center gap-2">
+                <div class="w-12 h-12 rounded-full bg-base-200 flex items-center justify-center text-base-content/30">
+                  <i data-lucide="inbox" class="w-6 h-6"></i>
+                </div>
+                <p class="text-sm font-medium">未找到符合条件的网址</p>
+                <p class="text-xs text-base-content/40">可尝试调整搜索关键字或筛选条件</p>
+                <button class="btn btn-primary btn-xs mt-2" @click="showAddSiteModal()">+ 添加新网址</button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 表格底部汇总条 -->
+    <div class="p-3 border-t border-base-200 bg-base-200/30 text-xs text-base-content/60 flex flex-col sm:flex-row justify-between items-center gap-2">
+      <div>
+        显示 <b class="font-mono text-base-content" x-text="filteredSites.length"></b> 条，共 <b class="font-mono text-base-content" x-text="sites.length"></b> 条网址（已启用 <b class="font-mono text-success" x-text="enabledSitesCount"></b> 条）
+      </div>
+      <div class="text-[11px] text-base-content/40">
+        💡 提示：点击每行绿色开关即可即时持久化到 SQLite 数据库
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. 添加 / 编辑网址模态弹窗 -->
+  <dialog id="site_modal" class="modal">
+    <div class="modal-box w-11/12 max-w-lg p-6">
+      <h3 class="font-bold text-lg flex items-center gap-2 text-base-content">
+        <i data-lucide="bookmark" class="w-5 h-5 text-primary"></i>
+        <span x-text="siteForm.id ? '编辑网址' : '添加新网址'"></span>
+      </h3>
+      <div class="divider my-2"></div>
+
+      <form @submit.prevent="submitSiteForm()" class="space-y-3.5 text-xs">
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text font-medium text-xs">网站名称 <span class="text-error">*</span></span>
+          </label>
+          <input 
+            type="text" 
+            placeholder="例如：【薄荷】、AnyRouter" 
+            class="input input-sm input-bordered w-full text-xs" 
+            x-model="siteForm.name" 
+            required 
+            autofocus 
+          />
+        </div>
+
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text font-medium text-xs">主要网址 <span class="text-error">*</span></span>
+          </label>
+          <input 
+            type="url" 
+            placeholder="https://example.com" 
+            class="input input-sm input-bordered w-full text-xs font-mono" 
+            x-model="siteForm.url" 
+            required 
+          />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="form-control">
+            <label class="label py-1">
+              <span class="label-text font-medium text-xs">所属分类</span>
+            </label>
+            <select class="select select-sm select-bordered text-xs" x-model="siteForm.category">
+              <option value="">-- 请选择分类 --</option>
+              <template x-for="cat in categories" :key="cat">
+                <option :value="cat" x-text="cat" :selected="siteForm.category === cat"></option>
+              </template>
+            </select>
+          </div>
+
+          <div class="form-control">
+            <label class="label py-1">
+              <span class="label-text font-medium text-xs">评级等级</span>
+            </label>
+            <select class="select select-sm select-bordered text-xs" x-model="siteForm.rating">
+              <option value="最好">最好 (Amber 金色)</option>
+              <option value="好">好 (Emerald 绿色)</option>
+              <option value="一般">一般 (Sky 蓝色)</option>
+              <option value="差">差 (Rose 红色)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text font-medium text-xs">其他网址 - 签到游戏 (选填)</span>
+          </label>
+          <input 
+            type="text" 
+            placeholder="签到或游戏备选链接" 
+            class="input input-sm input-bordered w-full text-xs font-mono" 
+            x-model="siteForm.gameUrl" 
+          />
+        </div>
+
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text font-medium text-xs">其他网址2 - L站 / 论坛话题 (选填)</span>
+          </label>
+          <input 
+            type="text" 
+            placeholder="https://linux.do/t/topic/..." 
+            class="input input-sm input-bordered w-full text-xs font-mono" 
+            x-model="siteForm.lUrl" 
+          />
+        </div>
+
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text font-medium text-xs">备注说明 (选填)</span>
+          </label>
+          <textarea 
+            placeholder="账号别名、签到规则等附加信息" 
+            class="textarea textarea-bordered textarea-sm w-full text-xs" 
+            rows="2" 
+            x-model="siteForm.notes"
+          ></textarea>
+        </div>
+
+        <div class="form-control">
+          <label class="label cursor-pointer justify-start gap-2 py-1">
+            <input type="checkbox" class="checkbox checkbox-xs rounded-sm checkbox-success" x-model="siteForm.enabled" />
+            <span class="label-text text-xs">立即启用（参与「一键打开」批量启动）</span>
+          </label>
+        </div>
+
+        <div class="modal-action mt-4">
+          <button type="button" class="btn btn-sm btn-ghost" onclick="document.getElementById('site_modal').close()">取消</button>
+          <button type="submit" class="btn btn-sm btn-primary gap-1 font-medium" :disabled="isSyncing">
+            <i data-lucide="check" class="w-4 h-4"></i>
+            <span>保存至 SQLite</span>
+          </button>
+        </div>
+      </form>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+      <button>关闭</button>
+    </form>
+  </dialog>
+
+  <!-- 8. 分类管理模态弹窗 -->
+  <dialog id="category_modal" class="modal">
+    <div class="modal-box w-11/12 max-w-md p-6">
+      <h3 class="font-bold text-lg flex items-center gap-2 text-base-content">
+        <i data-lucide="tags" class="w-5 h-5 text-secondary"></i>
+        <span>管理分类列表</span>
+      </h3>
+      <p class="text-xs text-base-content/60 mt-1">编辑或新增分类后，所有已有网址将自动级联同步。</p>
+      <div class="divider my-2"></div>
+
+      <!-- 分类列表 -->
+      <div class="space-y-2 max-h-60 overflow-y-auto p-1 text-xs">
+        <template x-for="(cat, index) in editCategories" :key="index">
+          <div class="flex items-center gap-2 bg-base-200/60 p-2 rounded-lg border border-base-300">
+            <i data-lucide="grip-vertical" class="w-3.5 h-3.5 text-base-content/40 cursor-grab"></i>
+            <input 
+              type="text" 
+              class="input input-xs input-bordered flex-1 text-xs" 
+              x-model="editCategories[index]"
+              placeholder="分类名称"
+            />
+            <button 
+              type="button" 
+              class="btn btn-ghost btn-xs text-error p-1" 
+              @click="removeEditCategory(index)"
+              title="删除此分类"
+            >
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </template>
+      </div>
+
+      <!-- 新增分类输入框 -->
+      <div class="flex items-center gap-2 mt-3">
+        <input 
+          type="text" 
+          placeholder="输入新分类名称..." 
+          class="input input-sm input-bordered flex-1 text-xs" 
+          x-model="newCategoryInput"
+          @keydown.enter.prevent="addNewCategory()"
+        />
+        <button type="button" class="btn btn-sm btn-secondary text-xs" @click="addNewCategory()">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>添加</span>
+        </button>
+      </div>
+
+      <div class="modal-action mt-5">
+        <button type="button" class="btn btn-sm btn-ghost" onclick="document.getElementById('category_modal').close()">取消</button>
+        <button type="button" class="btn btn-sm btn-primary" @click="saveCategoriesToServer()" :disabled="isSyncing">
+          <span>保存更改</span>
+        </button>
+      </div>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+      <button>关闭</button>
+    </form>
+  </dialog>
+
+  <!-- 9. 单项删除确认模态弹窗 -->
+  <dialog id="delete_modal" class="modal">
+    <div class="modal-box w-11/12 max-w-sm p-6 text-center">
+      <div class="w-12 h-12 rounded-full bg-error/10 text-error mx-auto flex items-center justify-center mb-3">
+        <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+      </div>
+      <h3 class="font-bold text-base text-base-content">确认删除该网址？</h3>
+      <p class="text-xs text-base-content/60 mt-1">此操作将直接从 SQLite 数据库中移除，不可撤销。</p>
+      <div class="p-3 bg-base-200/70 rounded-xl my-4 text-xs font-mono font-medium truncate text-base-content" x-text="targetDeleteSite?.name"></div>
+
+      <div class="modal-action justify-center gap-2">
+        <button type="button" class="btn btn-sm btn-ghost" onclick="document.getElementById('delete_modal').close()">取消</button>
+        <button type="button" class="btn btn-sm btn-error text-white" @click="confirmDeleteSite()" :disabled="isSyncing">确认删除</button>
+      </div>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+      <button>关闭</button>
+    </form>
+  </dialog>
+
+  <!-- 10. JSON 数据导入模态弹窗 -->
+  <dialog id="import_modal" class="modal">
+    <div class="modal-box w-11/12 max-w-md p-6">
+      <h3 class="font-bold text-lg flex items-center gap-2 text-base-content">
+        <i data-lucide="upload-cloud" class="w-5 h-5 text-info"></i>
+        <span>导入 JSON 数据</span>
+      </h3>
+      <p class="text-xs text-base-content/60 mt-1">支持导入原版导出的 <code class="bg-base-200 px-1 py-0.5 rounded">data.json</code> 备份文件。</p>
+      <div class="divider my-2"></div>
+
+      <div class="space-y-4 text-xs">
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text font-medium text-xs">选择本地 JSON 文件</span>
+          </label>
+          <input 
+            type="file" 
+            id="import_file_input" 
+            accept=".json" 
+            class="file-input file-input-bordered file-input-sm w-full text-xs" 
+          />
+        </div>
+
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text font-medium text-xs">导入策略</span>
+          </label>
+          <div class="space-y-1.5">
+            <label class="flex items-center gap-2 cursor-pointer p-2 rounded-lg border border-base-200 hover:bg-base-200/40">
+              <input type="radio" name="import_mode" value="replace" x-model="importMode" class="radio radio-xs radio-primary" />
+              <div>
+                <p class="font-bold">全量覆盖 (Replace)</p>
+                <p class="text-[11px] text-base-content/50">清空当前数据库，完全以该文件内容为准</p>
+              </div>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer p-2 rounded-lg border border-base-200 hover:bg-base-200/40">
+              <input type="radio" name="import_mode" value="merge" x-model="importMode" class="radio radio-xs radio-secondary" />
+              <div>
+                <p class="font-bold">合并追加 (Merge)</p>
+                <p class="text-[11px] text-base-content/50">保留当前数据，追加文件中的新分类与网址</p>
+              </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-action mt-5">
+        <button type="button" class="btn btn-sm btn-ghost" onclick="document.getElementById('import_modal').close()">取消</button>
+        <button type="button" class="btn btn-sm btn-primary" @click="submitImportFile()" :disabled="isSyncing">
+          <span>开始导入</span>
+        </button>
+      </div>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+      <button>关闭</button>
+    </form>
+  </dialog>
+
+  <!-- 轻量全局 Toast 提示 -->
+  <div 
+    class="toast toast-top toast-end z-50 transition-all duration-300"
+    x-show="toast.visible" 
+    x-transition
+    x-cloak
+  >
+    <div 
+      class="alert text-xs py-2 px-4 shadow-lg flex items-center gap-2"
+      :class="{
+        'alert-success text-white': toast.type === 'success',
+        'alert-error text-white': toast.type === 'error',
+        'alert-warning text-white': toast.type === 'warning',
+        'alert-info text-white': toast.type === 'info'
+      }"
+    >
+      <i data-lucide="info" class="w-4 h-4"></i>
+      <span x-text="toast.message"></span>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function urlManagerApp() {
+  return {
+    // 数据源
+    sites: [],
+    categories: [],
+
+    // 筛选与搜索
+    selectedCategory: 'all',
+    selectedRating: 'all',
+    statusFilter: 'all',
+    searchQuery: '',
+
+    // 多选与批量
+    selectedIds: [],
+
+    // 运行状态
+    isSyncing: false,
+    isOpening: false,
+    syncStatusText: 'SQLite 即时同步就绪',
+    lastSyncTime: '',
+
+    // 模态框表单
+    siteForm: {
+      id: null,
+      name: '',
+      url: '',
+      notes: '',
+      category: '',
+      rating: '一般',
+      gameUrl: '',
+      lUrl: '',
+      enabled: true
+    },
+    targetDeleteSite: null,
+    editCategories: [],
+    newCategoryInput: '',
+    importMode: 'replace',
+
+    // Toast 提示
+    toast: {
+      visible: false,
+      message: '',
+      type: 'success',
+      timer: null
+    },
+
+    initData() {
+      try {
+        const catEl = document.getElementById('url-categories-data');
+        const sitesEl = document.getElementById('url-sites-data');
+        this.categories = catEl ? JSON.parse(catEl.textContent) : [];
+        this.sites = sitesEl ? JSON.parse(sitesEl.textContent) : [];
+      } catch (e) {
+        console.error("Failed to parse initial data:", e);
+      }
+      this.lastSyncTime = new Date().toLocaleTimeString();
+    },
+
+    // 统计与计算属性
+    get enabledSitesCount() {
+      return this.sites.filter(s => s.enabled).length;
+    },
+
+    get filteredSites() {
+      return this.sites.filter(site => {
+        // 分类过滤
+        if (this.selectedCategory === 'uncategorized') {
+          if (site.category && site.category.trim() !== '') return false;
+        } else if (this.selectedCategory !== 'all') {
+          if (site.category !== this.selectedCategory) return false;
+        }
+
+        // 评级过滤
+        if (this.selectedRating !== 'all' && site.rating !== this.selectedRating) {
+          return false;
+        }
+
+        // 状态过滤
+        if (this.statusFilter === 'enabled' && !site.enabled) return false;
+        if (this.statusFilter === 'disabled' && site.enabled) return false;
+
+        // 搜索关键词
+        if (this.searchQuery.trim()) {
+          const q = this.searchQuery.trim().toLowerCase();
+          const target = `${site.name} ${site.url} ${site.notes} ${site.category}`.toLowerCase();
+          if (!target.includes(q)) return false;
+        }
+
+        return true;
+      });
+    },
+
+    get filteredEnabledCount() {
+      return this.filteredSites.filter(s => s.enabled).length;
+    },
+
+    get isAllSelected() {
+      const f = this.filteredSites;
+      return f.length > 0 && f.every(s => this.selectedIds.includes(s.id));
+    },
+
+    countCategory(cat) {
+      if (!cat) {
+        return this.sites.filter(s => !s.category || s.category.trim() === '').length;
+      }
+      return this.sites.filter(s => s.category === cat).length;
+    },
+
+    getRatingBadgeClass(rating) {
+      switch (rating) {
+        case '最好':
+          return 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-700';
+        case '好':
+          return 'bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-200 dark:border-emerald-700';
+        case '差':
+          return 'bg-rose-100 text-rose-900 border-rose-300 dark:bg-rose-950/80 dark:text-rose-200 dark:border-rose-700';
+        default:
+          return 'bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-950/80 dark:text-sky-200 dark:border-sky-700';
+      }
+    },
+
+    // 消息提示
+    showToast(msg, type = 'success') {
+      if (this.toast.timer) clearTimeout(this.toast.timer);
+      this.toast.message = msg;
+      this.toast.type = type;
+      this.toast.visible = true;
+      this.toast.timer = setTimeout(() => {
+        this.toast.visible = false;
+      }, 3200);
+    },
+
+    // 复制剪贴板
+    async copyToClipboard(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        this.showToast("已成功复制链接到剪贴板", "success");
+      } catch (err) {
+        this.showToast("复制失败，请手动选择复制", "error");
+      }
+    },
+
+    // 多选全选切换
+    toggleSelectAll(e) {
+      if (e.target.checked) {
+        const currentIds = this.filteredSites.map(s => s.id);
+        this.selectedIds = Array.from(new Set([...this.selectedIds, ...currentIds]));
+      } else {
+        const currentIds = new Set(this.filteredSites.map(s => s.id));
+        this.selectedIds = this.selectedIds.filter(id => !currentIds.has(id));
+      }
+    },
+
+    // ==================== 核心批量打开逻辑 ====================
+    openAllEnabled(onlyFiltered = false) {
+      let targetList = onlyFiltered 
+        ? this.filteredSites.filter(s => s.enabled)
+        : this.sites.filter(s => s.enabled);
+
+      if (targetList.length === 0) {
+        this.showToast("没有符合开启条件的已启用网址", "warning");
+        return;
+      }
+
+      this.isOpening = true;
+      this.showToast(`正在批量打开 ${targetList.length} 个网址，请注意允许浏览器弹窗...`, "info");
+
+      let blocked = false;
+      targetList.forEach((site, index) => {
+        setTimeout(() => {
+          const win = window.open(site.url, '_blank');
+          if (!win && !blocked) {
+            blocked = true;
+            this.showToast("浏览器拦截了新弹窗，请点击地址栏右侧允许本站弹窗后重试", "error");
+          }
+          if (index === targetList.length - 1) {
+            this.isOpening = false;
+          }
+        }, index * 150);
+      });
+    },
+
+    openSelected() {
+      const targetList = this.sites.filter(s => this.selectedIds.includes(s.id));
+      if (targetList.length === 0) return;
+
+      this.isOpening = true;
+      this.showToast(`正在打开选中的 ${targetList.length} 个网址...`, "info");
+      let blocked = false;
+      targetList.forEach((site, index) => {
+        setTimeout(() => {
+          const win = window.open(site.url, '_blank');
+          if (!win && !blocked) {
+            blocked = true;
+            this.showToast("浏览器拦截了新弹窗，请允许弹窗权限", "error");
+          }
+          if (index === targetList.length - 1) {
+            this.isOpening = false;
+          }
+        }, index * 150);
+      });
+    },
+
+    // ==================== 异步 SQLite 持久化操作 ====================
+
+    // 单项切换启用/禁用状态
+    async toggleSiteEnabled(site) {
+      this.isSyncing = true;
+      this.syncStatusText = '正在写入 SQLite...';
+      const originalState = site.enabled;
+      site.enabled = !site.enabled; // 乐观更新
+
+      try {
+        const res = await fetch(`/tools/urls/api/sites/${site.id}/toggle`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: site.enabled })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || '更新失败');
+        
+        site.enabled = data.enabled;
+        this.lastSyncTime = new Date().toLocaleTimeString();
+        this.syncStatusText = '已保存至 SQLite';
+        this.showToast(`[${site.name}] 已${site.enabled ? '启用' : '禁用'}`, 'success');
+      } catch (err) {
+        site.enabled = originalState; // 回滚
+        this.showToast(`操作失败: ${err.message}`, 'error');
+        this.syncStatusText = '同步失败';
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // 批量切换勾选项
+    async batchToggleSelected(enabled) {
+      if (this.selectedIds.length === 0) return;
+      this.isSyncing = true;
+      try {
+        const res = await fetch('/tools/urls/api/batch/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ site_ids: this.selectedIds, enabled: enabled })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '批量操作失败');
+
+        this.sites.forEach(s => {
+          if (this.selectedIds.includes(s.id)) s.enabled = enabled;
+        });
+        this.showToast(`已批量${enabled ? '启用' : '禁用'} ${data.affected} 项`, 'success');
+        this.lastSyncTime = new Date().toLocaleTimeString();
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // 批量删除
+    async batchDeleteSelected() {
+      if (this.selectedIds.length === 0) return;
+      if (!confirm(`确定要彻底删除选中的 ${this.selectedIds.length} 个网址吗？`)) return;
+
+      this.isSyncing = true;
+      try {
+        const res = await fetch('/tools/urls/api/batch/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ site_ids: this.selectedIds })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '批量删除失败');
+
+        this.sites = this.sites.filter(s => !this.selectedIds.includes(s.id));
+        this.selectedIds = [];
+        this.showToast(`已删除 ${data.affected} 个网址`, 'success');
+        this.lastSyncTime = new Date().toLocaleTimeString();
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // 显示添加弹窗
+    showAddSiteModal() {
+      this.siteForm = {
+        id: null,
+        name: '',
+        url: '',
+        notes: '',
+        category: this.selectedCategory !== 'all' && this.selectedCategory !== 'uncategorized' ? this.selectedCategory : '',
+        rating: '一般',
+        gameUrl: '',
+        lUrl: '',
+        enabled: true
+      };
+      document.getElementById('site_modal').showModal();
+    },
+
+    // 显示编辑弹窗
+    showEditSiteModal(site) {
+      this.siteForm = {
+        id: site.id,
+        name: site.name,
+        url: site.url,
+        notes: site.notes || '',
+        category: site.category || '',
+        rating: site.rating || '一般',
+        gameUrl: site.gameUrl || '',
+        lUrl: site.lUrl || '',
+        enabled: site.enabled
+      };
+      document.getElementById('site_modal').showModal();
+    },
+
+    // 提交添加/编辑表单
+    async submitSiteForm() {
+      if (!this.siteForm.name.trim() || !this.siteForm.url.trim()) {
+        this.showToast("网站名称与主要网址为必填项", "warning");
+        return;
+      }
+
+      this.isSyncing = true;
+      const isEdit = !!this.siteForm.id;
+      const url = isEdit ? `/tools/urls/api/sites/${this.siteForm.id}` : '/tools/urls/api/sites';
+      const method = isEdit ? 'PUT' : 'POST';
+
+      try {
+        const res = await fetch(url, {
+          method: method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.siteForm)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || '保存失败');
+
+        if (isEdit) {
+          const idx = this.sites.findIndex(s => s.id === this.siteForm.id);
+          if (idx !== -1) this.sites[idx] = data.site;
+          this.showToast(`[${data.site.name}] 已更新并保存至 SQLite`, "success");
+        } else {
+          this.sites.push(data.site);
+          this.showToast(`[${data.site.name}] 已添加至 SQLite`, "success");
+        }
+
+        document.getElementById('site_modal').close();
+        this.lastSyncTime = new Date().toLocaleTimeString();
+      } catch (err) {
+        this.showToast(`保存失败: ${err.message}`, "error");
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // 删除单项确认
+    showDeleteConfirmModal(site) {
+      this.targetDeleteSite = site;
+      document.getElementById('delete_modal').showModal();
+    },
+
+    async confirmDeleteSite() {
+      if (!this.targetDeleteSite) return;
+      this.isSyncing = true;
+
+      try {
+        const res = await fetch(`/tools/urls/api/sites/${this.targetDeleteSite.id}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '删除失败');
+
+        this.sites = this.sites.filter(s => s.id !== this.targetDeleteSite.id);
+        this.selectedIds = this.selectedIds.filter(id => id !== this.targetDeleteSite.id);
+        document.getElementById('delete_modal').close();
+        this.showToast(`已彻底删除 [${this.targetDeleteSite.name}]`, "success");
+        this.lastSyncTime = new Date().toLocaleTimeString();
+      } catch (err) {
+        this.showToast(err.message, "error");
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // ==================== 分类管理 ====================
+    showCategoryManagerModal() {
+      this.editCategories = [...this.categories];
+      this.newCategoryInput = '';
+      document.getElementById('category_modal').showModal();
+    },
+
+    addNewCategory() {
+      const val = this.newCategoryInput.trim();
+      if (!val) return;
+      if (this.editCategories.includes(val)) {
+        this.showToast("该分类已存在", "warning");
+        return;
+      }
+      this.editCategories.push(val);
+      this.newCategoryInput = '';
+    },
+
+    removeEditCategory(index) {
+      this.editCategories.splice(index, 1);
+    },
+
+    async saveCategoriesToServer() {
+      this.isSyncing = true;
+      try {
+        const res = await fetch('/tools/urls/api/categories', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ categories: this.editCategories })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || '保存分类失败');
+
+        this.categories = data.categories;
+        // 重新拉取一次站点以同步可能的重命名/级联重置
+        const sRes = await fetch('/tools/urls/api/sites');
+        this.sites = await sRes.json();
+
+        document.getElementById('category_modal').close();
+        this.showToast("分类列表已保存并级联更新完成", "success");
+        this.lastSyncTime = new Date().toLocaleTimeString();
+      } catch (err) {
+        this.showToast(err.message, "error");
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // ==================== 导入文件 ====================
+    showImportModal() {
+      this.importMode = 'replace';
+      document.getElementById('import_file_input').value = '';
+      document.getElementById('import_modal').showModal();
+    },
+
+    async submitImportFile() {
+      const fileInput = document.getElementById('import_file_input');
+      if (!fileInput.files || fileInput.files.length === 0) {
+        this.showToast("请先选择要导入的 .json 文件", "warning");
+        return;
+      }
+
+      const file = fileInput.files[0];
+      const formData = new FormData();
+      formData.append('file', file);
+
+      this.isSyncing = true;
+      try {
+        const res = await fetch(`/tools/urls/import/json?mode=${this.importMode}`, {
+          method: 'POST',
+          body: formData
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || data.message || '导入失败');
+
+        // 重新拉取最新数据
+        const cRes = await fetch('/tools/urls/api/categories');
+        const cData = await cRes.json();
+        this.categories = cData.categories;
+
+        const sRes = await fetch('/tools/urls/api/sites');
+        this.sites = await sRes.json();
+
+        document.getElementById('import_modal').close();
+        this.showToast(data.message, "success");
+        this.lastSyncTime = new Date().toLocaleTimeString();
+      } catch (err) {
+        this.showToast(`导入失败: ${err.message}`, "error");
+      } finally {
+        this.isSyncing = false;
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

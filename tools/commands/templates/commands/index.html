@@ -1,0 +1,1477 @@
+{% extends "base.html" %}
+
+{% block title %}电脑命令记录 - WebTools{% endblock %}
+
+{% block head %}
+<style>
+  .cmd-code-block {
+    tab-size: 2;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  }
+  .cmd-fade-mask {
+    background: linear-gradient(to bottom, transparent 0%, oklch(var(--b2) / 0.96) 90%);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<!-- 初始数据安全 JSON 缓存 -->
+<script id="cmd-machines-data" type="application/json">
+  {{ machines_json | safe }}
+</script>
+<script id="cmd-entries-data" type="application/json">
+  {{ entries_json | safe }}
+</script>
+
+<div class="space-y-5" x-data="commandRecorderApp()" x-init="initData()">
+
+  <!-- 1. 面包屑与实时同步状态 -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs breadcrumbs text-base-content/60">
+    <ul>
+      <li><a href="/" class="hover:text-primary">控制台大厅</a></li>
+      <li>{{ manifest.category }}</li>
+      <li class="font-bold text-base-content">{{ manifest.name }}</li>
+    </ul>
+
+    <div class="flex items-center gap-2 px-2.5 py-1 rounded-full bg-base-100 border border-base-200 shadow-xs text-[11px]">
+      <span class="relative flex h-2 w-2">
+        <span class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" :class="isSyncing ? 'bg-warning' : 'bg-success'"></span>
+        <span class="relative inline-flex rounded-full h-2 w-2" :class="isSyncing ? 'bg-warning' : 'bg-success'"></span>
+      </span>
+      <span class="font-medium" x-text="syncStatusText">SQLite 即时同步就绪</span>
+      <span class="text-base-content/40 font-mono text-[10px]" x-show="lastSyncTime" x-text="lastSyncTime"></span>
+    </div>
+  </div>
+
+  <!-- 2. 工具横幅与核心操作栏 -->
+  <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-base-100 p-5 rounded-2xl border border-base-200 shadow-sm">
+    <div class="flex items-center gap-3.5">
+      <div class="w-12 h-12 rounded-xl bg-primary text-primary-content flex items-center justify-center shadow-md shrink-0">
+        <i data-lucide="{{ manifest.icon }}" class="w-6 h-6"></i>
+      </div>
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-xl font-bold">{{ manifest.name }}</h1>
+          <span class="badge badge-primary badge-outline badge-xs font-mono">v{{ manifest.version }}</span>
+          <span class="badge badge-success badge-xs">多电脑折叠 · 超3行自动折叠</span>
+        </div>
+        <p class="text-xs text-base-content/60 mt-0.5">{{ manifest.description }}</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+      <button class="btn btn-primary btn-sm gap-1.5 shadow-sm font-medium" @click="openCreateEntryModal()">
+        <i data-lucide="plus" class="w-4 h-4"></i>
+        <span>新增命令</span>
+      </button>
+
+      <button class="btn btn-outline btn-sm gap-1.5" @click="openMachineManagerModal()">
+        <i data-lucide="monitor-cog" class="w-4 h-4"></i>
+        <span>管理电脑</span>
+      </button>
+
+      <!-- 备份与恢复 -->
+      <div class="dropdown dropdown-end">
+        <button tabindex="0" class="btn btn-ghost btn-sm border border-base-200 gap-1">
+          <i data-lucide="folder-archive" class="w-4 h-4"></i>
+          <span>数据备份</span>
+          <i data-lucide="chevron-down" class="w-3 h-3 opacity-60"></i>
+        </button>
+        <ul tabindex="0" class="dropdown-content z-20 menu p-2 shadow-lg bg-base-100 border border-base-200 rounded-box w-48 text-xs">
+          <li>
+            <a href="/tools/commands/export/json" target="_blank" class="flex items-center gap-2">
+              <i data-lucide="download" class="w-3.5 h-3.5 text-success"></i>
+              <span>导出备份 JSON</span>
+            </a>
+          </li>
+          <li>
+            <button @click="openImportModal()" class="flex items-center gap-2">
+              <i data-lucide="upload" class="w-3.5 h-3.5 text-info"></i>
+              <span>导入本地 JSON...</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. 概览统计卡片 -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">电脑分组</p>
+        <p class="text-xl font-bold font-mono mt-0.5" x-text="machines.length">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+        <i data-lucide="laptop" class="w-4 h-4"></i>
+      </div>
+    </div>
+
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">命令总数</p>
+        <p class="text-xl font-bold font-mono text-secondary mt-0.5" x-text="entries.length">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-secondary/10 text-secondary flex items-center justify-center">
+        <i data-lucide="terminal" class="w-4 h-4"></i>
+      </div>
+    </div>
+
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">置顶常用</p>
+        <p class="text-xl font-bold font-mono text-warning mt-0.5" x-text="pinnedCount">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-warning/10 text-warning flex items-center justify-center">
+        <i data-lucide="pin" class="w-4 h-4"></i>
+      </div>
+    </div>
+
+    <div class="bg-base-100 p-3.5 rounded-xl border border-base-200 shadow-xs flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-base-content/60 font-medium">当前显示</p>
+        <p class="text-xl font-bold font-mono text-info mt-0.5" x-text="filteredEntries.length">0</p>
+      </div>
+      <div class="w-8 h-8 rounded-lg bg-info/10 text-info flex items-center justify-center">
+        <i data-lucide="eye" class="w-4 h-4"></i>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 电脑快捷筛选胶囊 -->
+  <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+    <button
+      class="btn btn-xs rounded-full font-normal px-3 transition-all whitespace-nowrap"
+      :class="selectedMachineFilter === 'all' ? 'btn-primary font-bold shadow-xs' : 'btn-ghost bg-base-100 border border-base-200 text-base-content/70'"
+      @click="selectedMachineFilter = 'all'"
+    >
+      <span>全部电脑</span>
+      <span class="badge badge-xs ml-1" :class="selectedMachineFilter === 'all' ? 'badge-primary-content text-primary' : 'badge-ghost'" x-text="entries.length"></span>
+    </button>
+
+    <template x-for="m in machines" :key="m.id">
+      <button
+        class="btn btn-xs rounded-full font-normal px-3 transition-all whitespace-nowrap gap-1"
+        :class="selectedMachineFilter === String(m.id) ? 'btn-primary font-bold shadow-xs' : 'btn-ghost bg-base-100 border border-base-200 text-base-content/70'"
+        @click="selectedMachineFilter = String(m.id)"
+      >
+        <span class="text-[11px]" x-text="getOsEmoji(m.os_type)"></span>
+        <span x-text="m.name"></span>
+        <span class="badge badge-xs ml-0.5" :class="selectedMachineFilter === String(m.id) ? 'badge-primary-content text-primary' : 'badge-ghost'" x-text="countByMachine(m.id)"></span>
+      </button>
+    </template>
+
+    <button
+      class="btn btn-xs rounded-full font-normal px-2.5 transition-all whitespace-nowrap"
+      :class="selectedMachineFilter === 'ungrouped' ? 'btn-primary font-bold shadow-xs' : 'btn-ghost bg-base-100 border border-base-200 text-base-content/60'"
+      @click="selectedMachineFilter = 'ungrouped'"
+      x-show="countByMachine(null) > 0"
+    >
+      <span>未分组</span>
+      <span class="badge badge-xs ml-1" :class="selectedMachineFilter === 'ungrouped' ? 'badge-primary-content text-primary' : 'badge-ghost'" x-text="countByMachine(null)"></span>
+    </button>
+  </div>
+
+  <!-- 5. 搜索过滤与全局折叠控制栏 -->
+  <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 bg-base-100 p-3 rounded-xl border border-base-200 shadow-xs">
+    <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+      <div class="relative w-full sm:w-80">
+        <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40"></i>
+        <input
+          type="text"
+          placeholder="搜索标题、简述、路径、命令正文、备注..."
+          class="input input-sm input-bordered w-full pl-9 pr-8 text-xs"
+          x-model="searchQuery"
+        />
+        <button
+          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-base-content/40 hover:text-base-content"
+          x-show="searchQuery"
+          @click="searchQuery = ''"
+          title="清空搜索"
+        >
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+
+      <button
+        class="btn btn-sm text-xs gap-1.5 font-normal"
+        :class="pinnedOnly ? 'btn-warning text-warning-content' : 'btn-ghost border border-base-200'"
+        @click="pinnedOnly = !pinnedOnly"
+      >
+        <i data-lucide="pin" class="w-3.5 h-3.5"></i>
+        <span>仅看置顶</span>
+      </button>
+    </div>
+
+    <div class="flex items-center gap-1.5 w-full md:w-auto justify-end">
+      <button class="btn btn-xs btn-ghost border border-base-200 gap-1 font-normal" @click="expandAllGroups()">
+        <i data-lucide="chevrons-down" class="w-3.5 h-3.5"></i>
+        <span>全部展开</span>
+      </button>
+      <button class="btn btn-xs btn-ghost border border-base-200 gap-1 font-normal" @click="collapseAllGroups()">
+        <i data-lucide="chevrons-up" class="w-3.5 h-3.5"></i>
+        <span>全部折叠</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- 6. 按电脑可折叠分组展示区 -->
+  <div class="space-y-4">
+    <template x-for="group in visibleGroups" :key="group.key">
+      <section class="bg-base-100 rounded-2xl border border-base-200 shadow-sm overflow-hidden transition-all">
+        <!-- 分组折叠头 -->
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-base-200/40 hover:bg-base-200/70 cursor-pointer select-none transition-colors border-b"
+          :class="isGroupExpanded(group.key) ? 'border-base-200' : 'border-transparent'"
+          @click="toggleGroup(group.key)"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span
+              class="w-6 h-6 rounded-lg bg-base-100 border border-base-300/60 flex items-center justify-center text-base-content/70 transition-transform duration-200 shrink-0"
+              :class="isGroupExpanded(group.key) ? 'rotate-90' : ''"
+            >
+              <i data-lucide="chevron-right" class="w-4 h-4"></i>
+            </span>
+
+            <span class="text-base shrink-0" x-text="getOsEmoji(group.os_type)"></span>
+
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="font-bold text-sm text-base-content truncate" x-text="group.name"></h2>
+                <span
+                  class="badge badge-xs font-mono text-[10px] uppercase"
+                  :class="getOsBadgeClass(group.os_type)"
+                  x-text="getOsLabel(group.os_type)"
+                ></span>
+                <span class="badge badge-ghost badge-xs font-mono text-[10px]" x-text="group.entries.length + ' 条命令'"></span>
+              </div>
+              <p
+                class="text-[11px] text-base-content/50 truncate mt-0.5"
+                x-show="group.description"
+                x-text="group.description"
+              ></p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5" @click.stop>
+            <button
+              class="btn btn-xs btn-ghost text-primary hover:bg-primary/10 gap-1 font-normal"
+              @click="openCreateEntryModal(group.machineId)"
+              title="在此电脑分组下新增命令"
+            >
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span class="hidden sm:inline">新增命令</span>
+            </button>
+            <button
+              x-show="group.machineId !== null"
+              class="btn btn-xs btn-ghost text-base-content/60 hover:bg-base-300/50"
+              @click="openEditMachineQuick(group.machineId)"
+              title="编辑此电脑分组"
+            >
+              <i data-lucide="settings-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- 分组内命令列表 -->
+        <div x-show="isGroupExpanded(group.key)" x-transition.opacity.duration.150ms class="p-3 sm:p-4 space-y-3">
+          <template x-if="group.entries.length === 0">
+            <div class="text-center py-8 px-4 rounded-xl border border-dashed border-base-300 text-base-content/45 text-xs space-y-2">
+              <p x-text="searchQuery || pinnedOnly ? '该电脑下没有符合筛选条件的命令记录' : '该电脑下暂无命令记录'"></p>
+              <button
+                x-show="!searchQuery && !pinnedOnly"
+                class="btn btn-xs btn-outline btn-primary gap-1"
+                @click="openCreateEntryModal(group.machineId)"
+              >
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                <span>添加第一条命令</span>
+              </button>
+            </div>
+          </template>
+
+          <template x-for="entry in group.entries" :key="entry.id">
+            <article
+              @click="onEntryClick(entry)"
+              class="rounded-xl border bg-base-100 p-3.5 sm:p-4 transition-all duration-150"
+              :class="[
+                isCollapsible(entry) ? 'cursor-pointer' : '',
+                isEntryExpanded(entry.id)
+                  ? 'border-primary/60 ring-1 ring-primary/20 shadow-sm'
+                  : 'border-base-200 hover:border-base-300 hover:shadow-xs',
+                entry.pinned ? 'border-l-4 border-l-warning' : ''
+              ]"
+            >
+              <!-- 记录顶部：标题、简述与操作按钮 -->
+              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span
+                      x-show="entry.pinned"
+                      class="badge badge-warning badge-xs gap-0.5 text-[10px] font-medium"
+                      title="已置顶"
+                    >
+                      <i data-lucide="pin" class="w-2.5 h-2.5"></i>
+                      <span>置顶</span>
+                    </span>
+                    <h3 class="font-bold text-sm sm:text-[15px] text-base-content break-words" x-text="entry.title"></h3>
+                    <span
+                      x-show="getLineCount(entry.command) > 1"
+                      class="badge badge-ghost badge-xs font-mono text-[10px] text-base-content/60"
+                      x-text="getLineCount(entry.command) + ' 行'"
+                    ></span>
+                  </div>
+
+                  <p
+                    x-show="entry.summary"
+                    class="text-xs text-base-content/70 leading-relaxed break-words"
+                    x-text="entry.summary"
+                  ></p>
+                </div>
+
+                <!-- 操作按钮组（阻止冒泡，避免误触发展开/收起） -->
+                <div class="flex flex-wrap items-center gap-1 shrink-0" @click.stop>
+                  <!-- 一键复制完整命令 -->
+                  <button
+                    class="btn btn-xs gap-1 font-medium transition-all"
+                    :class="copiedKey === ('cmd-' + entry.id) ? 'btn-success text-white' : 'btn-primary'"
+                    @click="copyText(entry.command, 'cmd-' + entry.id, '已复制完整命令')"
+                    title="一键复制全部多行命令（折叠时也会复制完整内容）"
+                  >
+                    <i :data-lucide="copiedKey === ('cmd-' + entry.id) ? 'check' : 'copy'" class="w-3.5 h-3.5"></i>
+                    <span x-text="copiedKey === ('cmd-' + entry.id) ? '已复制' : '复制命令'"></span>
+                  </button>
+
+                  <!-- 含进入目录复制（有文件夹路径时显示） -->
+                  <button
+                    x-show="entry.folder_path && entry.folder_path.trim()"
+                    class="btn btn-xs btn-ghost border border-base-300/70 gap-1 font-normal"
+                    :class="copiedKey === ('cd-' + entry.id) ? 'btn-success text-white border-success' : ''"
+                    @click="copyWithCd(entry, group.os_type)"
+                    title="拼接切换目录命令（cd）与多行命令后一键复制"
+                  >
+                    <i :data-lucide="copiedKey === ('cd-' + entry.id) ? 'check' : 'terminal'" class="w-3.5 h-3.5"></i>
+                    <span class="hidden md:inline" x-text="copiedKey === ('cd-' + entry.id) ? '已复制' : '含目录复制'"></span>
+                  </button>
+
+                  <!-- 置顶切换 -->
+                  <button
+                    class="btn btn-xs btn-ghost btn-square"
+                    :class="entry.pinned ? 'text-warning' : 'text-base-content/45 hover:text-warning'"
+                    @click="togglePin(entry)"
+                    :title="entry.pinned ? '取消置顶' : '置顶到分组最前'"
+                  >
+                    <i data-lucide="pin" class="w-3.5 h-3.5"></i>
+                  </button>
+
+                  <!-- 克隆为新记录 -->
+                  <button
+                    class="btn btn-xs btn-ghost btn-square text-base-content/50 hover:text-primary"
+                    @click="openCloneEntryModal(entry)"
+                    title="克隆为新记录（可快速复制到其他电脑）"
+                  >
+                    <i data-lucide="copy-plus" class="w-3.5 h-3.5"></i>
+                  </button>
+
+                  <!-- 编辑 -->
+                  <button
+                    class="btn btn-xs btn-ghost btn-square text-base-content/50 hover:text-primary"
+                    @click="openEditEntryModal(entry)"
+                    title="编辑命令"
+                  >
+                    <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                  </button>
+
+                  <!-- 删除 -->
+                  <button
+                    class="btn btn-xs btn-ghost btn-square text-base-content/50 hover:text-error"
+                    @click="deleteEntry(entry)"
+                    title="删除命令"
+                  >
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 文件夹路径与备注元信息栏 -->
+              <div
+                x-show="(entry.folder_path && entry.folder_path.trim()) || (entry.notes && entry.notes.trim())"
+                class="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-2.5 text-[11px]"
+              >
+                <div
+                  x-show="entry.folder_path && entry.folder_path.trim()"
+                  class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-base-200/70 border border-base-300/60 max-w-full"
+                  @click.stop
+                >
+                  <i data-lucide="folder-open" class="w-3.5 h-3.5 text-primary shrink-0"></i>
+                  <span class="font-mono text-base-content/80 truncate max-w-[260px] sm:max-w-[440px]" :title="entry.folder_path" x-text="entry.folder_path"></span>
+                  <button
+                    class="btn btn-ghost btn-xs h-5 min-h-0 px-1 text-[10px]"
+                    :class="copiedKey === ('path-' + entry.id) ? 'text-success font-bold' : 'text-base-content/50 hover:text-primary'"
+                    @click="copyText(entry.folder_path, 'path-' + entry.id, '已复制文件夹路径')"
+                    title="复制文件夹路径"
+                  >
+                    <i :data-lucide="copiedKey === ('path-' + entry.id) ? 'check' : 'copy'" class="w-3 h-3"></i>
+                  </button>
+                </div>
+
+                <div
+                  x-show="entry.notes && entry.notes.trim()"
+                  class="inline-flex items-center gap-1.5 text-base-content/60"
+                >
+                  <i data-lucide="sticky-note" class="w-3.5 h-3.5 text-warning shrink-0"></i>
+                  <span class="break-words" x-text="entry.notes"></span>
+                </div>
+              </div>
+
+              <!-- 多行命令展示区（超3行自动折叠，点中记录展开全部） -->
+              <div class="mt-2.5 relative rounded-xl bg-base-200/75 border border-base-300/70 overflow-hidden">
+                <pre
+                  class="cmd-code-block text-xs leading-relaxed text-base-content/90 p-3 overflow-x-auto whitespace-pre"
+                  x-text="getDisplayedCommand(entry)"
+                ></pre>
+
+                <!-- 折叠态遮罩与提示条（仅当 > 3 行且未展开时显示） -->
+                <template x-if="isCollapsible(entry) && !isEntryExpanded(entry.id)">
+                  <div>
+                    <div class="cmd-fade-mask pointer-events-none absolute inset-x-0 bottom-7 h-7"></div>
+                    <div class="flex items-center justify-between px-3 py-1.5 bg-base-300/50 border-t border-base-300/70 text-[11px] text-primary font-medium">
+                      <span class="flex items-center gap-1.5">
+                        <i data-lucide="chevrons-down" class="w-3.5 h-3.5"></i>
+                        <span x-text="'已折叠显示前 3 行（共 ' + getLineCount(entry.command) + ' 行）· 点击此条记录展开全部'"></span>
+                      </span>
+                      <span class="text-[10px] text-base-content/50 hidden sm:inline">点击复制按钮可直接复制全部内容</span>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- 展开态收起提示条（仅当 > 3 行且已展开时显示） -->
+                <template x-if="isCollapsible(entry) && isEntryExpanded(entry.id)">
+                  <div class="flex items-center justify-between px-3 py-1.5 bg-primary/10 border-t border-primary/20 text-[11px] text-primary font-medium">
+                    <span class="flex items-center gap-1.5">
+                      <i data-lucide="chevrons-up" class="w-3.5 h-3.5"></i>
+                      <span x-text="'已展开全部 ' + getLineCount(entry.command) + ' 行 · 再次点击收起'"></span>
+                    </span>
+                    <button
+                      class="btn btn-ghost btn-xs h-5 min-h-0 px-1.5 text-[10px] text-primary"
+                      @click.stop="toggleEntryExpand(entry.id)"
+                    >
+                      收起
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </article>
+          </template>
+        </div>
+      </section>
+    </template>
+
+    <!-- 全局空状态 -->
+    <div
+      x-show="visibleGroups.length === 0"
+      class="text-center py-16 bg-base-100 rounded-2xl border border-dashed border-base-300 space-y-3"
+      style="display: none;"
+    >
+      <i data-lucide="terminal" class="w-12 h-12 mx-auto text-base-content/25"></i>
+      <div>
+        <h3 class="text-sm font-bold text-base-content/70">没有匹配的电脑分组或命令记录</h3>
+        <p class="text-xs text-base-content/45 mt-1">可以尝试清空搜索条件，或新增电脑分组与启动命令</p>
+      </div>
+      <div class="flex justify-center gap-2 pt-1">
+        <button class="btn btn-sm btn-primary gap-1.5" @click="openCreateEntryModal()">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>新增命令</span>
+        </button>
+        <button class="btn btn-sm btn-outline gap-1.5" @click="openMachineManagerModal()">
+          <i data-lucide="monitor-cog" class="w-4 h-4"></i>
+          <span>管理电脑分组</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 弹窗 1：新增 / 编辑命令 ==================== -->
+  <dialog class="modal" :class="{ 'modal-open': entryModal.open }">
+    <div class="modal-box max-w-2xl bg-base-100 border border-base-200 shadow-2xl p-5 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-base-200">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+            <i data-lucide="terminal" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="font-bold text-base" x-text="entryModal.isEdit ? '编辑命令记录' : '新增命令记录'"></h3>
+            <p class="text-[11px] text-base-content/50">支持多行环境变量与启动脚本，不限制命令长度</p>
+          </div>
+        </div>
+        <button class="btn btn-sm btn-circle btn-ghost" @click="entryModal.open = false">✕</button>
+      </div>
+
+      <form @submit.prevent="submitEntryForm()" class="space-y-3.5 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <!-- 所属电脑 -->
+          <div class="form-control">
+            <label class="label py-1">
+              <span class="label-text text-xs font-medium">所属电脑分组</span>
+            </label>
+            <select class="select select-bordered select-sm text-xs" x-model="entryModal.form.machine_id">
+              <option value="">未分组</option>
+              <template x-for="m in machines" :key="m.id">
+                <option :value="String(m.id)" x-text="getOsEmoji(m.os_type) + ' ' + m.name"></option>
+              </template>
+            </select>
+          </div>
+
+          <!-- 置顶开关 -->
+          <div class="form-control justify-end">
+            <label class="label cursor-pointer justify-start gap-2.5 py-1.5 px-3 rounded-lg bg-base-200/50 border border-base-200">
+              <input type="checkbox" class="toggle toggle-warning toggle-sm" x-model="entryModal.form.pinned" />
+              <div>
+                <span class="label-text text-xs font-medium block">置顶常用命令</span>
+                <span class="text-[10px] text-base-content/50">固定排在该电脑分组最前面</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- 标题（建议 20 字内，软提示） -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-xs font-medium">标题 <span class="text-error">*</span></span>
+            <span
+              class="label-text-alt font-mono text-[11px]"
+              :class="entryModal.form.title.length > 20 ? 'text-warning font-bold' : 'text-base-content/50'"
+              x-text="entryModal.form.title.length + ' / 20 字（建议）'"
+            ></span>
+          </label>
+          <input
+            type="text"
+            required
+            placeholder="例如：启动本地 ComfyUI 服务"
+            class="input input-bordered input-sm text-xs w-full"
+            :class="entryModal.form.title.length > 20 ? 'input-warning' : ''"
+            x-model="entryModal.form.title"
+          />
+        </div>
+
+        <!-- 内容简述（建议 30 字内，软提示） -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-xs font-medium">内容简述</span>
+            <span
+              class="label-text-alt font-mono text-[11px]"
+              :class="entryModal.form.summary.length > 30 ? 'text-warning font-bold' : 'text-base-content/50'"
+              x-text="entryModal.form.summary.length + ' / 30 字（建议）'"
+            ></span>
+          </label>
+          <input
+            type="text"
+            placeholder="简述用途，例如：设置代理与显存优化后在 8188 端口启动"
+            class="input input-bordered input-sm text-xs w-full"
+            :class="entryModal.form.summary.length > 30 ? 'input-warning' : ''"
+            x-model="entryModal.form.summary"
+          />
+        </div>
+
+        <!-- 文件夹路径 -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-xs font-medium">文件夹路径</span>
+            <span class="label-text-alt text-[10px] text-base-content/45">可选，填写后支持一键复制路径及含 cd 命令</span>
+          </label>
+          <input
+            type="text"
+            placeholder="例如：D:\AI\ComfyUI 或 /opt/services/webtools"
+            class="input input-bordered input-sm text-xs font-mono w-full"
+            x-model="entryModal.form.folder_path"
+          />
+        </div>
+
+        <!-- 多行命令（无字数限制） -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-xs font-medium">启动命令 / 内容纪要 <span class="text-error">*</span></span>
+            <span class="label-text-alt font-mono text-[11px] text-base-content/50">
+              <span x-text="getLineCount(entryModal.form.command) + ' 行'"></span>
+              <span class="mx-1">·</span>
+              <span x-text="entryModal.form.command.length + ' 字符'"></span>
+              <span class="ml-1 text-primary" x-show="getLineCount(entryModal.form.command) > 3">(列表默认折叠前3行)</span>
+            </span>
+          </label>
+          <textarea
+            required
+            rows="7"
+            placeholder="输入单行或多行命令（支持 Tab 缩进），例如：&#10;set HTTP_PROXY=http://127.0.0.1:7890&#10;set HTTPS_PROXY=http://127.0.0.1:7890&#10;conda activate py311&#10;python main.py --listen 0.0.0.0 --port 8188"
+            class="textarea textarea-bordered cmd-code-block text-xs leading-relaxed w-full"
+            x-model="entryModal.form.command"
+            @keydown.tab.prevent="insertTab($event)"
+          ></textarea>
+        </div>
+
+        <!-- 备注（建议 40 字以内，软提示） -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-xs font-medium">备注</span>
+            <span
+              class="label-text-alt font-mono text-[11px]"
+              :class="entryModal.form.notes.length > 40 ? 'text-warning font-bold' : 'text-base-content/50'"
+              x-text="entryModal.form.notes.length + ' / 40 字（建议）'"
+            ></span>
+          </label>
+          <input
+            type="text"
+            placeholder="注意事项，例如：需以管理员身份运行 PowerShell，先开启代理软件"
+            class="input input-bordered input-sm text-xs w-full"
+            :class="entryModal.form.notes.length > 40 ? 'input-warning' : ''"
+            x-model="entryModal.form.notes"
+          />
+        </div>
+
+        <div class="modal-action pt-2 border-t border-base-200 flex justify-end gap-2">
+          <button type="button" class="btn btn-sm btn-ghost" @click="entryModal.open = false">取消</button>
+          <button type="submit" class="btn btn-sm btn-primary gap-1.5" :disabled="isSyncing">
+            <i data-lucide="save" class="w-3.5 h-3.5"></i>
+            <span x-text="entryModal.isEdit ? '保存修改' : '确认添加'"></span>
+          </button>
+        </div>
+      </form>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+      <button @click="entryModal.open = false">close</button>
+    </form>
+  </dialog>
+
+  <!-- ==================== 弹窗 2：电脑分组管理 ==================== -->
+  <dialog class="modal" :class="{ 'modal-open': machineModal.open }">
+    <div class="modal-box max-w-2xl bg-base-100 border border-base-200 shadow-2xl p-5 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-base-200">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-lg bg-secondary/10 text-secondary flex items-center justify-center">
+            <i data-lucide="monitor-cog" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="font-bold text-base">管理电脑分组</h3>
+            <p class="text-[11px] text-base-content/50">维护不同电脑/服务器名称、系统类型与显示顺序</p>
+          </div>
+        </div>
+        <button class="btn btn-sm btn-circle btn-ghost" @click="machineModal.open = false">✕</button>
+      </div>
+
+      <!-- 新增电脑表单 -->
+      <form @submit.prevent="submitNewMachine()" class="p-3.5 rounded-xl bg-base-200/50 border border-base-200 space-y-2.5 text-xs">
+        <div class="font-bold text-base-content/80 flex items-center gap-1.5">
+          <i data-lucide="plus-circle" class="w-3.5 h-3.5 text-primary"></i>
+          <span>新增电脑分组</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input
+            type="text"
+            required
+            placeholder="电脑名称，如：家里台式机 / 公司电脑 / ARM-VPS"
+            class="input input-bordered input-sm text-xs sm:col-span-5"
+            x-model="machineModal.newForm.name"
+          />
+          <select class="select select-bordered select-sm text-xs sm:col-span-3" x-model="machineModal.newForm.os_type">
+            <option value="windows">🪟 Windows</option>
+            <option value="linux">🐧 Linux</option>
+            <option value="macos">🍎 macOS</option>
+            <option value="other">💻 其他</option>
+          </select>
+          <input
+            type="text"
+            placeholder="设备说明（可选）"
+            class="input input-bordered input-sm text-xs sm:col-span-4"
+            x-model="machineModal.newForm.description"
+          />
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="btn btn-xs btn-primary gap-1" :disabled="isSyncing">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>添加电脑</span>
+          </button>
+        </div>
+      </form>
+
+      <!-- 已有电脑列表 -->
+      <div class="space-y-2 max-h-80 overflow-y-auto pr-1">
+        <template x-for="(m, idx) in machines" :key="m.id">
+          <div class="p-3 rounded-xl border border-base-200 bg-base-100 text-xs">
+            <!-- 查看态 -->
+            <template x-if="machineModal.editingId !== m.id">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-base" x-text="getOsEmoji(m.os_type)"></span>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-bold text-sm" x-text="m.name"></span>
+                      <span class="badge badge-xs font-mono uppercase" :class="getOsBadgeClass(m.os_type)" x-text="getOsLabel(m.os_type)"></span>
+                      <span class="badge badge-ghost badge-xs font-mono" x-text="countByMachine(m.id) + ' 条'"></span>
+                    </div>
+                    <p class="text-[11px] text-base-content/50 truncate" x-show="m.description" x-text="m.description"></p>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-1">
+                  <button
+                    class="btn btn-xs btn-ghost btn-square"
+                    :disabled="idx === 0"
+                    @click="moveMachine(idx, -1)"
+                    title="上移"
+                  >
+                    <i data-lucide="arrow-up" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button
+                    class="btn btn-xs btn-ghost btn-square"
+                    :disabled="idx === machines.length - 1"
+                    @click="moveMachine(idx, 1)"
+                    title="下移"
+                  >
+                    <i data-lucide="arrow-down" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button
+                    class="btn btn-xs btn-ghost text-primary"
+                    @click="startEditMachine(m)"
+                  >
+                    编辑
+                  </button>
+                  <button
+                    class="btn btn-xs btn-ghost text-error"
+                    @click="confirmDeleteMachine(m)"
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <!-- 编辑态 -->
+            <template x-if="machineModal.editingId === m.id">
+              <div class="space-y-2">
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    class="input input-bordered input-xs sm:col-span-5"
+                    x-model="machineModal.editForm.name"
+                  />
+                  <select class="select select-bordered select-xs sm:col-span-3" x-model="machineModal.editForm.os_type">
+                    <option value="windows">Windows</option>
+                    <option value="linux">Linux</option>
+                    <option value="macos">macOS</option>
+                    <option value="other">其他</option>
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="设备说明"
+                    class="input input-bordered input-xs sm:col-span-4"
+                    x-model="machineModal.editForm.description"
+                  />
+                </div>
+                <div class="flex justify-end gap-1.5">
+                  <button type="button" class="btn btn-xs btn-ghost" @click="machineModal.editingId = null">取消</button>
+                  <button type="button" class="btn btn-xs btn-primary" @click="saveEditMachine(m.id)">保存</button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
+
+      <div class="modal-action pt-2 border-t border-base-200">
+        <button class="btn btn-sm btn-ghost" @click="machineModal.open = false">关闭</button>
+      </div>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+      <button @click="machineModal.open = false">close</button>
+    </form>
+  </dialog>
+
+  <!-- ==================== 弹窗 3：JSON 数据导入 ==================== -->
+  <dialog class="modal" :class="{ 'modal-open': importModal.open }">
+    <div class="modal-box max-w-md bg-base-100 border border-base-200 shadow-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between pb-2 border-b border-base-200">
+        <h3 class="font-bold text-base flex items-center gap-2">
+          <i data-lucide="upload" class="w-4 h-4 text-info"></i>
+          <span>导入备份 JSON</span>
+        </h3>
+        <button class="btn btn-sm btn-circle btn-ghost" @click="importModal.open = false">✕</button>
+      </div>
+
+      <form @submit.prevent="submitImportJson()" class="space-y-3 text-xs">
+        <div class="form-control">
+          <label class="label py-1"><span class="label-text text-xs font-medium">选择备份文件 (.json)</span></label>
+          <input
+            type="file"
+            accept=".json"
+            x-ref="importFileInput"
+            class="file-input file-input-bordered file-input-sm file-input-primary w-full text-xs"
+            required
+          />
+        </div>
+
+        <div class="form-control">
+          <label class="label py-1"><span class="label-text text-xs font-medium">导入模式</span></label>
+          <select class="select select-bordered select-sm text-xs" x-model="importModal.mode">
+            <option value="merge">合并追加（保留现有电脑与命令）</option>
+            <option value="replace">完全覆盖（清空现有数据并恢复备份）</option>
+          </select>
+        </div>
+
+        <div class="modal-action pt-2 border-t border-base-200 flex justify-end gap-2">
+          <button type="button" class="btn btn-sm btn-ghost" @click="importModal.open = false">取消</button>
+          <button type="submit" class="btn btn-sm btn-primary" :disabled="isSyncing">开始导入</button>
+        </div>
+      </form>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+      <button @click="importModal.open = false">close</button>
+    </form>
+  </dialog>
+
+  <!-- Toast 提示 -->
+  <div class="toast toast-end toast-bottom z-50" x-show="toast.visible" x-transition style="display: none;">
+    <div
+      class="alert shadow-lg text-xs py-2.5 px-4"
+      :class="{
+        'alert-success text-white': toast.type === 'success',
+        'alert-error text-white': toast.type === 'error',
+        'alert-info text-white': toast.type === 'info'
+      }"
+    >
+      <span x-text="toast.message"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+function commandRecorderApp() {
+  const COLLAPSE_STORAGE_KEY = 'webtools_commands_collapsed_groups';
+
+  return {
+    machines: [],
+    entries: [],
+    selectedMachineFilter: 'all',
+    searchQuery: '',
+    pinnedOnly: false,
+    collapsedGroups: {},
+    expandedEntryIds: {},
+    copiedKey: null,
+    copyTimer: null,
+    isSyncing: false,
+    syncStatusText: 'SQLite 即时同步就绪',
+    lastSyncTime: '',
+
+    toast: {
+      visible: false,
+      message: '',
+      type: 'success',
+      timer: null,
+    },
+
+    entryModal: {
+      open: false,
+      isEdit: false,
+      editingId: null,
+      form: {
+        machine_id: '',
+        title: '',
+        summary: '',
+        folder_path: '',
+        command: '',
+        notes: '',
+        pinned: false,
+      },
+    },
+
+    machineModal: {
+      open: false,
+      editingId: null,
+      newForm: { name: '', os_type: 'windows', description: '' },
+      editForm: { name: '', os_type: 'windows', description: '' },
+    },
+
+    importModal: {
+      open: false,
+      mode: 'merge',
+    },
+
+    initData() {
+      try {
+        const mEl = document.getElementById('cmd-machines-data');
+        const eEl = document.getElementById('cmd-entries-data');
+        if (mEl && mEl.textContent.trim()) this.machines = JSON.parse(mEl.textContent);
+        if (eEl && eEl.textContent.trim()) this.entries = JSON.parse(eEl.textContent);
+      } catch (e) {
+        console.error('Failed to parse initial commands data:', e);
+      }
+
+      try {
+        const saved = localStorage.getItem(COLLAPSE_STORAGE_KEY);
+        if (saved) this.collapsedGroups = JSON.parse(saved) || {};
+      } catch (e) {
+        this.collapsedGroups = {};
+      }
+    },
+
+    get pinnedCount() {
+      return this.entries.filter(e => e.pinned).length;
+    },
+
+    get filteredEntries() {
+      const q = (this.searchQuery || '').trim().toLowerCase();
+      return this.entries.filter(e => {
+        if (this.pinnedOnly && !e.pinned) return false;
+        if (this.selectedMachineFilter === 'ungrouped' && e.machine_id !== null) return false;
+        if (
+          this.selectedMachineFilter !== 'all' &&
+          this.selectedMachineFilter !== 'ungrouped' &&
+          String(e.machine_id) !== this.selectedMachineFilter
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = [e.title, e.summary, e.folder_path, e.command, e.notes]
+            .map(v => (v || '').toLowerCase())
+            .join('\n');
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    },
+
+    get visibleGroups() {
+      const hasSearch = Boolean((this.searchQuery || '').trim()) || this.pinnedOnly;
+      const groups = [];
+
+      for (const m of this.machines) {
+        if (this.selectedMachineFilter !== 'all' && this.selectedMachineFilter !== String(m.id)) {
+          continue;
+        }
+        const mEntries = this.filteredEntries.filter(e => e.machine_id === m.id);
+        if (hasSearch && mEntries.length === 0) continue;
+        groups.push({
+          key: 'machine-' + m.id,
+          machineId: m.id,
+          name: m.name,
+          os_type: m.os_type,
+          description: m.description,
+          entries: mEntries,
+        });
+      }
+
+      // 未分组（仅当存在未分组记录或主动筛选未分组时展示）
+      const ungroupedEntries = this.filteredEntries.filter(e => e.machine_id === null);
+      const totalUngrouped = this.entries.filter(e => e.machine_id === null).length;
+      if (
+        (this.selectedMachineFilter === 'all' || this.selectedMachineFilter === 'ungrouped') &&
+        ((!hasSearch && totalUngrouped > 0) || ungroupedEntries.length > 0)
+      ) {
+        groups.push({
+          key: 'machine-ungrouped',
+          machineId: null,
+          name: '未分组命令',
+          os_type: 'other',
+          description: '尚未归属到具体电脑的记录',
+          entries: ungroupedEntries,
+        });
+      }
+
+      return groups;
+    },
+
+    countByMachine(machineId) {
+      return this.entries.filter(e => e.machine_id === machineId).length;
+    },
+
+    // ==================== 电脑分组折叠控制 ====================
+
+    isGroupExpanded(key) {
+      // 搜索或筛选置顶时自动展开命中分组
+      if ((this.searchQuery || '').trim() || this.pinnedOnly) {
+        return true;
+      }
+      return !this.collapsedGroups[key];
+    },
+
+    toggleGroup(key) {
+      this.collapsedGroups[key] = !this.collapsedGroups[key];
+      this.saveCollapseState();
+    },
+
+    expandAllGroups() {
+      this.collapsedGroups = {};
+      this.saveCollapseState();
+    },
+
+    collapseAllGroups() {
+      const next = {};
+      for (const g of this.visibleGroups) {
+        next[g.key] = true;
+      }
+      this.collapsedGroups = next;
+      this.saveCollapseState();
+    },
+
+    saveCollapseState() {
+      try {
+        localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(this.collapsedGroups));
+      } catch (e) {}
+    },
+
+    // ==================== 多行命令超 3 行自动折叠逻辑 ====================
+
+    getLineCount(cmd) {
+      if (!cmd) return 0;
+      return String(cmd).replace(/\r\n/g, '\n').split('\n').length;
+    },
+
+    isCollapsible(entry) {
+      return this.getLineCount(entry.command) > 3;
+    },
+
+    isEntryExpanded(entryId) {
+      return Boolean(this.expandedEntryIds[entryId]);
+    },
+
+    toggleEntryExpand(entryId) {
+      this.expandedEntryIds[entryId] = !this.expandedEntryIds[entryId];
+    },
+
+    onEntryClick(entry) {
+      // 忽略用户选中文本拖曳时的点击事件，方便直接框选复制部分文本
+      const sel = window.getSelection ? window.getSelection().toString() : '';
+      if (sel && sel.length > 0) return;
+
+      if (this.isCollapsible(entry)) {
+        this.toggleEntryExpand(entry.id);
+      }
+    },
+
+    getDisplayedCommand(entry) {
+      const normalized = String(entry.command || '').replace(/\r\n/g, '\n');
+      if (!this.isCollapsible(entry) || this.isEntryExpanded(entry.id)) {
+        return normalized;
+      }
+      return normalized.split('\n').slice(0, 3).join('\n');
+    },
+
+    // ==================== 快捷复制（兼容 HTTP/HTTPS） ====================
+
+    async copyText(text, key, successMsg = '已复制到剪贴板') {
+      const content = String(text || '');
+      let ok = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(content);
+          ok = true;
+        }
+      } catch (e) {}
+
+      if (!ok) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = content;
+          ta.style.position = 'fixed';
+          ta.style.top = '-9999px';
+          ta.style.left = '-9999px';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch (e) {
+          ok = false;
+        }
+      }
+
+      if (ok) {
+        this.copiedKey = key;
+        if (this.copyTimer) clearTimeout(this.copyTimer);
+        this.copyTimer = setTimeout(() => {
+          this.copiedKey = null;
+        }, 1800);
+        this.showToast(successMsg, 'success');
+      } else {
+        this.showToast('复制失败，请手动选中复制', 'error');
+      }
+    },
+
+    copyWithCd(entry, osType) {
+      const folder = (entry.folder_path || '').trim();
+      const cmd = String(entry.command || '').replace(/\r\n/g, '\n');
+      if (!folder) {
+        this.copyText(cmd, 'cd-' + entry.id, '已复制命令');
+        return;
+      }
+      const isWin = (osType || 'windows') === 'windows';
+      const cdLine = isWin ? `cd /d "${folder}"` : `cd "${folder}"`;
+      this.copyText(`${cdLine}\n${cmd}`, 'cd-' + entry.id, '已复制（含切换目录 + 完整命令）');
+    },
+
+    // ==================== 辅助样式与工具 ====================
+
+    getOsEmoji(osType) {
+      const map = { windows: '🪟', linux: '🐧', macos: '🍎', other: '💻' };
+      return map[osType] || '💻';
+    },
+
+    getOsLabel(osType) {
+      const map = { windows: 'Windows', linux: 'Linux', macos: 'macOS', other: 'Other' };
+      return map[osType] || 'Other';
+    },
+
+    getOsBadgeClass(osType) {
+      const map = {
+        windows: 'badge-info badge-outline',
+        linux: 'badge-warning badge-outline',
+        macos: 'badge-neutral badge-outline',
+        other: 'badge-ghost',
+      };
+      return map[osType] || 'badge-ghost';
+    },
+
+    insertTab(e) {
+      const el = e.target;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const val = this.entryModal.form.command;
+      this.entryModal.form.command = val.substring(0, start) + '  ' + val.substring(end);
+      this.$nextTick(() => {
+        el.selectionStart = el.selectionEnd = start + 2;
+      });
+    },
+
+    showToast(msg, type = 'success') {
+      if (this.toast.timer) clearTimeout(this.toast.timer);
+      this.toast.message = msg;
+      this.toast.type = type;
+      this.toast.visible = true;
+      this.toast.timer = setTimeout(() => {
+        this.toast.visible = false;
+      }, 2600);
+    },
+
+    markSynced(msg = 'SQLite 已同步') {
+      const now = new Date();
+      this.lastSyncTime = now.toTimeString().slice(0, 8);
+      this.syncStatusText = msg;
+    },
+
+    async refreshAllData() {
+      const res = await fetch('/tools/commands/api/data');
+      if (!res.ok) throw new Error('拉取最新数据失败');
+      const data = await res.json();
+      this.machines = data.machines || [];
+      this.entries = data.entries || [];
+    },
+
+    // ==================== 命令记录 CRUD ====================
+
+    openCreateEntryModal(presetMachineId = undefined) {
+      let defaultMid = '';
+      if (presetMachineId !== undefined) {
+        defaultMid = presetMachineId === null ? '' : String(presetMachineId);
+      } else if (this.selectedMachineFilter !== 'all' && this.selectedMachineFilter !== 'ungrouped') {
+        defaultMid = this.selectedMachineFilter;
+      } else if (this.machines.length > 0) {
+        defaultMid = String(this.machines[0].id);
+      }
+
+      this.entryModal = {
+        open: true,
+        isEdit: false,
+        editingId: null,
+        form: {
+          machine_id: defaultMid,
+          title: '',
+          summary: '',
+          folder_path: '',
+          command: '',
+          notes: '',
+          pinned: false,
+        },
+      };
+    },
+
+    openEditEntryModal(entry) {
+      this.entryModal = {
+        open: true,
+        isEdit: true,
+        editingId: entry.id,
+        form: {
+          machine_id: entry.machine_id === null ? '' : String(entry.machine_id),
+          title: entry.title || '',
+          summary: entry.summary || '',
+          folder_path: entry.folder_path || '',
+          command: entry.command || '',
+          notes: entry.notes || '',
+          pinned: Boolean(entry.pinned),
+        },
+      };
+    },
+
+    openCloneEntryModal(entry) {
+      this.entryModal = {
+        open: true,
+        isEdit: false,
+        editingId: null,
+        form: {
+          machine_id: entry.machine_id === null ? '' : String(entry.machine_id),
+          title: (entry.title || '') + ' (副本)',
+          summary: entry.summary || '',
+          folder_path: entry.folder_path || '',
+          command: entry.command || '',
+          notes: entry.notes || '',
+          pinned: false,
+        },
+      };
+    },
+
+    async submitEntryForm() {
+      const f = this.entryModal.form;
+      const payload = {
+        machine_id: f.machine_id === '' ? null : Number(f.machine_id),
+        title: f.title,
+        summary: f.summary,
+        folder_path: f.folder_path,
+        command: f.command,
+        notes: f.notes,
+        pinned: Boolean(f.pinned),
+      };
+
+      this.isSyncing = true;
+      this.syncStatusText = '正在保存...';
+      try {
+        const url = this.entryModal.isEdit
+          ? `/tools/commands/api/entries/${this.entryModal.editingId}`
+          : '/tools/commands/api/entries';
+        const method = this.entryModal.isEdit ? 'PUT' : 'POST';
+
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '保存失败');
+
+        await this.refreshAllData();
+        // 自动展开目标电脑分组，便于立即看到新记录
+        const targetKey = payload.machine_id === null ? 'machine-ungrouped' : ('machine-' + payload.machine_id);
+        delete this.collapsedGroups[targetKey];
+        this.saveCollapseState();
+
+        this.entryModal.open = false;
+        this.markSynced();
+        this.showToast(this.entryModal.isEdit ? '命令记录已更新' : '已新增命令记录', 'success');
+      } catch (e) {
+        this.showToast(e.message || '保存失败', 'error');
+        this.syncStatusText = '同步异常';
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    async deleteEntry(entry) {
+      if (!confirm(`确定删除命令「${entry.title}」吗？此操作不可撤销。`)) return;
+      this.isSyncing = true;
+      try {
+        const res = await fetch(`/tools/commands/api/entries/${entry.id}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('删除失败');
+        this.entries = this.entries.filter(e => e.id !== entry.id);
+        delete this.expandedEntryIds[entry.id];
+        this.markSynced();
+        this.showToast('已删除命令记录', 'success');
+      } catch (e) {
+        this.showToast(e.message || '删除失败', 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    async togglePin(entry) {
+      this.isSyncing = true;
+      try {
+        const res = await fetch(`/tools/commands/api/entries/${entry.id}/pin`, { method: 'PATCH' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '操作失败');
+        await this.refreshAllData();
+        this.markSynced();
+        this.showToast(data.pinned ? '已置顶该命令' : '已取消置顶', 'info');
+      } catch (e) {
+        this.showToast(e.message || '操作失败', 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // ==================== 电脑分组 CRUD ====================
+
+    openMachineManagerModal() {
+      this.machineModal.open = true;
+      this.machineModal.editingId = null;
+      this.machineModal.newForm = { name: '', os_type: 'windows', description: '' };
+    },
+
+    openEditMachineQuick(machineId) {
+      const m = this.machines.find(x => x.id === machineId);
+      if (!m) return;
+      this.openMachineManagerModal();
+      this.startEditMachine(m);
+    },
+
+    startEditMachine(m) {
+      this.machineModal.editingId = m.id;
+      this.machineModal.editForm = {
+        name: m.name,
+        os_type: m.os_type || 'windows',
+        description: m.description || '',
+      };
+    },
+
+    async submitNewMachine() {
+      this.isSyncing = true;
+      try {
+        const res = await fetch('/tools/commands/api/machines', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.machineModal.newForm),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '新增失败');
+
+        this.machines.push(data.machine);
+        this.machineModal.newForm = { name: '', os_type: 'windows', description: '' };
+        this.markSynced();
+        this.showToast(`已新增电脑分组「${data.machine.name}」`, 'success');
+      } catch (e) {
+        this.showToast(e.message || '新增失败', 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    async saveEditMachine(machineId) {
+      this.isSyncing = true;
+      try {
+        const res = await fetch(`/tools/commands/api/machines/${machineId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.machineModal.editForm),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '修改失败');
+
+        await this.refreshAllData();
+        this.machineModal.editingId = null;
+        this.markSynced();
+        this.showToast('电脑分组信息已更新', 'success');
+      } catch (e) {
+        this.showToast(e.message || '修改失败', 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    async moveMachine(index, delta) {
+      const target = index + delta;
+      if (target < 0 || target >= this.machines.length) return;
+      const list = [...this.machines];
+      const [moved] = list.splice(index, 1);
+      list.splice(target, 0, moved);
+      this.machines = list;
+
+      this.isSyncing = true;
+      try {
+        const res = await fetch('/tools/commands/api/machines/reorder', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ machine_ids: list.map(m => m.id) }),
+        });
+        if (!res.ok) throw new Error('排序保存失败');
+        this.markSynced();
+      } catch (e) {
+        this.showToast(e.message || '排序失败', 'error');
+        await this.refreshAllData();
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    async confirmDeleteMachine(m) {
+      const cnt = this.countByMachine(m.id);
+      let deleteEntries = false;
+      if (cnt > 0) {
+        const ok = confirm(
+          `确定删除电脑分组「${m.name}」吗？\n\n该分组下共有 ${cnt} 条命令记录：\n点击「确定」将删除分组并把这 ${cnt} 条命令自动保留到「未分组」（不会丢失命令）。`
+        );
+        if (!ok) return;
+      } else {
+        if (!confirm(`确定删除空电脑分组「${m.name}」吗？`)) return;
+      }
+
+      this.isSyncing = true;
+      try {
+        const res = await fetch(
+          `/tools/commands/api/machines/${m.id}?delete_entries=${deleteEntries ? 'true' : 'false'}`,
+          { method: 'DELETE' }
+        );
+        if (!res.ok) throw new Error('删除失败');
+        if (this.selectedMachineFilter === String(m.id)) {
+          this.selectedMachineFilter = 'all';
+        }
+        await this.refreshAllData();
+        this.markSynced();
+        this.showToast(`已删除电脑分组「${m.name}」`, 'success');
+      } catch (e) {
+        this.showToast(e.message || '删除失败', 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+
+    // ==================== JSON 导入 ====================
+
+    openImportModal() {
+      this.importModal.open = true;
+      this.importModal.mode = 'merge';
+      this.$nextTick(() => {
+        if (this.$refs.importFileInput) this.$refs.importFileInput.value = '';
+      });
+    },
+
+    async submitImportJson() {
+      const input = this.$refs.importFileInput;
+      if (!input || !input.files || input.files.length === 0) {
+        this.showToast('请先选择 JSON 备份文件', 'error');
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append('file', input.files[0]);
+
+      this.isSyncing = true;
+      try {
+        const res = await fetch(`/tools/commands/import/json?mode=${encodeURIComponent(this.importModal.mode)}`, {
+          method: 'POST',
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '导入失败');
+
+        await this.refreshAllData();
+        this.importModal.open = false;
+        this.markSynced();
+        this.showToast(data.message || '导入成功', 'success');
+      } catch (e) {
+        this.showToast(e.message || '导入失败', 'error');
+      } finally {
+        this.isSyncing = false;
+      }
+    },
+  };
+}
+
+document.addEventListener('alpine:init', () => {
+  Alpine.data('commandRecorderApp', commandRecorderApp);
+});
+</script>
+{% endblock %}

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}WebTools - VPS 多工具平台{% endblock %}</title>
+  
+  <!-- Tailwind CSS & DaisyUI (CDN) -->
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet" type="text/css" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+  </script>
+
+  <!-- Alpine.js -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+
+  <!-- HTMX -->
+  <script src="https://cdn.jsdelivr.net/npm/htmx.org@1.9.12/dist/htmx.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.441.0/dist/umd/lucide.min.js"></script>
+
+  <!-- 主题初始化脚本 (记忆用户的夜间模式选择，仅允许 light / dark) -->
+  <script>
+    (function() {
+      const allowedThemes = ['light', 'dark'];
+      const rawTheme = localStorage.getItem('webtools_theme');
+      const savedTheme = allowedThemes.includes(rawTheme) ? rawTheme : 'light';
+      if (rawTheme && rawTheme !== savedTheme) {
+        localStorage.setItem('webtools_theme', savedTheme);
+      }
+      document.documentElement.setAttribute('data-theme', savedTheme);
+      document.documentElement.classList.toggle('dark', savedTheme === 'dark');
+    })();
+  </script>
+
+  <style>
+    [x-cloak] { display: none !important; }
+    /* 优雅滚动条样式 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.3); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(150, 150, 150, 0.5); }
+  </style>
+  {% block head %}{% endblock %}
+</head>
+
+<body class="bg-base-200/50 text-base-content min-h-screen antialiased flex flex-col" x-data>
+
+  <!-- 全局工具元数据 JSON 缓存，供 Command Palette 与各组件安全读取 -->
+  <script id="webtools-tools-data" type="application/json">
+    {{ (tools_json if (tools_json is defined and tools_json) else get_tools_json()) | safe }}
+  </script>
+  <script>
+    try {
+      window.__WEBTOOLS_TOOLS__ = JSON.parse(document.getElementById('webtools-tools-data').textContent);
+    } catch(e) {
+      window.__WEBTOOLS_TOOLS__ = [];
+    }
+  </script>
+
+  <!-- 全局搜索弹窗 (Ctrl + K) -->
+  {% include "components/command_palette.html" %}
+
+  <div class="drawer lg:drawer-open flex-1">
+    <input id="main-drawer" type="checkbox" class="drawer-toggle" />
+    
+    <!-- 主界面视窗 -->
+    <div class="drawer-content flex flex-col min-h-screen">
+      <!-- 顶部导航栏 -->
+      {% include "components/navbar.html" %}
+
+      <!-- 页面核心内容注入区域 -->
+      <main class="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto">
+        {% block content %}{% endblock %}
+      </main>
+
+      <!-- 页面底部通用说明 -->
+      <footer class="footer footer-center p-4 text-xs text-base-content/40 border-t border-base-200">
+        <div>
+          <p>© 2026 WebTools · 针对 VPS (ARM/x86) 优化的轻量多工具容器化系统</p>
+        </div>
+      </footer>
+    </div>
+
+    <!-- 侧边栏抽屉包装 -->
+    <div class="drawer-side z-40">
+      <label for="main-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
+      {% include "components/sidebar.html" %}
+    </div>
+  </div>
+
+  <!-- 全局主题切换支持脚本 -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // 监听主题切换按钮 (仅允许 light / dark)
+      const allowedThemes = ['light', 'dark'];
+      document.querySelectorAll('[data-set-theme]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const theme = btn.getAttribute('data-set-theme');
+          if (!allowedThemes.includes(theme)) return;
+          document.documentElement.setAttribute('data-theme', theme);
+          document.documentElement.classList.toggle('dark', theme === 'dark');
+          localStorage.setItem('webtools_theme', theme);
+          if (document.activeElement && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+          }
+        });
+      });
+
+      // 初始化图标
+      lucide.createIcons();
+    });
+
+    // HTMX 局部刷新后重新渲染新 DOM 中的 Lucide 图标
+    document.body.addEventListener('htmx:afterSwap', function() {
+      lucide.createIcons();
+    });
+
+    // 监听 DOM 动态更新（如 Alpine.js x-for 渲染），自动将新插入的 i[data-lucide] 转化为 SVG
+    if (window.MutationObserver) {
+      const iconObserver = new MutationObserver(() => {
+        if (document.querySelector('i[data-lucide]')) {
+          lucide.createIcons();
+        }
+      });
+      iconObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

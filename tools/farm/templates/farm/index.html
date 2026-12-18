@@ -1,0 +1,368 @@
+{% extends "base.html" %}
+
+{% block title %}农场作物收益分析 - WebTools{% endblock %}
+
+{% block content %}
+<div id="farm-calculator-root" class="space-y-6" x-data="farmCalculatorApp()">
+
+  <!-- 面包屑导航 -->
+  <div class="text-xs breadcrumbs text-base-content/60">
+    <ul>
+      <li><a href="/">控制台大厅</a></li>
+      <li>{{ manifest.category }}</li>
+      <li class="font-bold text-base-content">{{ manifest.name }}</li>
+    </ul>
+  </div>
+
+  <!-- 工具标题与快捷操作栏 -->
+  <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-base-100 p-5 rounded-2xl border border-base-200 shadow-sm">
+    <div class="flex items-center gap-3.5">
+      <div class="w-12 h-12 rounded-xl bg-primary text-primary-content flex items-center justify-center shadow-md">
+        <i data-lucide="{{ manifest.icon }}" class="w-7 h-7"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-xl font-bold">{{ manifest.name }}</h1>
+          <span class="badge badge-primary badge-outline badge-xs font-mono">v{{ manifest.version }}</span>
+          <span class="badge badge-success badge-xs">升级土地 0.6x周期 & 3x+2产量</span>
+        </div>
+        <p class="text-xs text-base-content/60 mt-0.5">{{ manifest.description }}</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- 导出 XLSX 按钮 (直接下载带公式的 Excel 文件) -->
+      <a href="/tools/farm/export/xlsx" class="btn btn-primary btn-sm gap-1.5 text-xs font-normal shadow-sm">
+        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+        <span>导出收益 Excel (.xlsx)</span>
+      </a>
+
+      <!-- 导出 CSV 按钮 -->
+      <a href="/tools/farm/export/csv" class="btn btn-outline btn-sm gap-1.5 text-xs font-normal">
+        <i data-lucide="download" class="w-4 h-4"></i>
+        <span>导出 CSV</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- 智能种植收益测算器 (支持升级土地0.6x周期与3x+2产量效果) -->
+  <div class="card bg-base-100 border border-base-200 shadow-sm overflow-hidden">
+    <div class="card-body p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-base-200 pb-3">
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+            <i data-lucide="calculator" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 class="text-sm font-bold text-base-content">智能种植收益试算器</h2>
+            <p class="text-[11px] text-base-content/50">实时测算不同土地数量与挂机周期下的收获产值与单位时薪</p>
+          </div>
+        </div>
+        <div class="badge badge-sm badge-success badge-outline text-[11px] font-mono">
+          升级土地强化：周期 0.6x · 产量 (净产量*3 + 2)
+        </div>
+      </div>
+
+      <!-- 输入参数配置栏 -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+        <!-- 测算作物选择 -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-[11px] font-medium">选择目标作物</span>
+          </label>
+          <select x-model="selectedCropName" @change="onCropChange()" class="select select-bordered select-sm text-xs">
+            <template x-for="c in allCropsList" :key="c.name">
+              <option :value="c.name" x-text="c.name + ' (' + c.growth_time_str + 'h / 升级后 ' + c.upgraded_time_str + 'h, ' + c.net_yield + ' -> ' + c.upgraded_yield + '个)'"></option>
+            </template>
+          </select>
+        </div>
+
+        <!-- 拥有土地块数 -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-[11px] font-medium">拥有土地数量 (块)</span>
+          </label>
+          <div class="join w-full">
+            <input 
+              type="number" 
+              min="1" 
+              max="100" 
+              x-model.number="calcLands" 
+              @input="recalculate()"
+              class="input input-bordered input-sm join-item w-full text-xs font-mono"
+            />
+            <button type="button" @click="calcLands = 6; recalculate()" class="btn btn-sm btn-ghost join-item text-[10px]">6块</button>
+            <button type="button" @click="calcLands = 12; recalculate()" class="btn btn-sm btn-ghost join-item text-[10px]">12块</button>
+          </div>
+        </div>
+
+        <!-- 计划挂机时长 -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-[11px] font-medium">计划挂机/周期时长</span>
+          </label>
+          <div class="join w-full">
+            <input 
+              type="number" 
+              min="1" 
+              max="720" 
+              step="1" 
+              x-model.number="calcHours" 
+              @input="recalculate()"
+              class="input input-bordered input-sm join-item w-full text-xs font-mono"
+            />
+            <button type="button" @click="calcHours = 8; recalculate()" class="btn btn-sm btn-ghost join-item text-[10px]">8h</button>
+            <button type="button" @click="calcHours = 24; recalculate()" class="btn btn-sm btn-ghost join-item text-[10px]">24h</button>
+          </div>
+        </div>
+
+        <!-- 土地升级状态 -->
+        <div class="form-control">
+          <label class="label py-1">
+            <span class="label-text text-[11px] font-medium">土地升级状态</span>
+          </label>
+          <select x-model="calcIsUpgraded" @change="recalculate()" class="select select-bordered select-sm text-xs font-medium">
+            <option value="false">🌱 基础常规土地 (原周期与原产量)</option>
+            <option value="true">⚡ 升级土地 (0.6x周期 & 3x+2产量)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 试算结果卡片展示 -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-base-200/50 p-3.5 rounded-xl text-xs font-mono">
+        <div class="space-y-0.5">
+          <div class="text-[10px] text-base-content/50 font-sans">单批成熟时间 / 产出</div>
+          <div class="text-base font-bold text-success" x-text="calcResult.cycle_time + ' 小时'"></div>
+          <div class="text-[10px] text-base-content/50 font-sans" x-text="'单块产出: ' + calcResult.single_yield_count + ' 个'"></div>
+        </div>
+
+        <div class="space-y-0.5">
+          <div class="text-[10px] text-base-content/50 font-sans">单次种植总产值</div>
+          <div class="text-base font-bold text-primary" x-text="'$' + calcResult.total_single_revenue"></div>
+          <div class="text-[10px] text-base-content/50 font-sans" x-text="calcLands + ' 块地共产出 ' + calcResult.single_yield_total + ' 个'"></div>
+        </div>
+
+        <div class="space-y-0.5">
+          <div class="text-[10px] text-base-content/50 font-sans" x-text="calcHours + 'h 周期可收批次'"></div>
+          <div class="text-base font-bold text-base-content" x-text="calcResult.batches + ' 轮收获'"></div>
+          <div class="text-[10px] text-base-content/50 font-sans" x-text="'周期累计 ' + (calcResult.batches * calcResult.single_yield_total) + ' 个作物'"></div>
+        </div>
+
+        <div class="space-y-0.5">
+          <div class="text-[10px] text-base-content/50 font-sans" x-text="calcHours + 'h 周期预期总产值'"></div>
+          <div class="text-base font-bold text-secondary" x-text="'$' + calcResult.period_revenue"></div>
+          <div class="text-[10px] text-base-content/50 font-sans" x-text="'综合时薪 $' + calcResult.hourly_rate + '/h'"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 上传行情归档区域卡片 -->
+  <div class="bg-base-100 rounded-2xl p-5 border border-base-200 shadow-sm">
+    <div class="flex items-center justify-between mb-3">
+      <div class="flex items-center gap-2 text-sm font-bold">
+        <i data-lucide="upload-cloud" class="w-4 h-4 text-primary"></i>
+        <span>上传行情网页归档 (.mhtml / .html)</span>
+      </div>
+      <span class="text-[11px] text-base-content/50">上传自动全量入库 SQLite 并联动回写更新 XLSX 文件</span>
+    </div>
+
+    <form 
+      hx-post="/tools/farm/upload" 
+      hx-encoding="multipart/form-data" 
+      hx-target="#crop-table-container"
+      hx-swap="outerHTML"
+      hx-indicator="#upload-spinner"
+      class="flex flex-col sm:flex-row items-center gap-3"
+    >
+      <input 
+        type="file" 
+        name="file" 
+        accept=".mhtml,.html" 
+        required
+        class="file-input file-input-bordered file-input-sm file-input-primary w-full sm:max-w-md text-xs" 
+      />
+      <button type="submit" class="btn btn-primary btn-sm w-full sm:w-auto gap-2 font-normal text-xs">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>解析入库并同步 XLSX</span>
+      </button>
+
+      <!-- 上传中 Loading 动画 -->
+      <div id="upload-spinner" class="htmx-indicator flex items-center gap-2 text-xs text-primary font-mono">
+        <span class="loading loading-spinner loading-xs"></span>
+        <span>正在解析行情、刷新收益测算并更新本地 XLSX...</span>
+      </div>
+    </form>
+  </div>
+
+  <!-- 表格检索与控制筛选栏 -->
+  <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-base-100 p-4 rounded-2xl border border-base-200 shadow-sm">
+    <!-- 分类标签筛选 -->
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="text-xs font-bold text-base-content/70 mr-1">分类:</span>
+      <button 
+        type="button"
+        @click="category = 'all'; applyFilter()"
+        :class="category === 'all' ? 'btn-primary text-primary-content' : 'btn-ghost'"
+        class="btn btn-xs rounded-lg font-normal"
+      >
+        全部 (31)
+      </button>
+      <button 
+        type="button"
+        @click="category = '非VIP'; applyFilter()"
+        :class="category === '非VIP' ? 'btn-primary text-primary-content' : 'btn-ghost'"
+        class="btn btn-xs rounded-lg font-normal"
+      >
+        非VIP常规 (17)
+      </button>
+      <button 
+        type="button"
+        @click="category = 'VIP专属'; applyFilter()"
+        :class="category === 'VIP专属' ? 'btn-primary text-primary-content' : 'btn-ghost'"
+        class="btn btn-xs rounded-lg font-normal"
+      >
+        VIP专属 (14)
+      </button>
+    </div>
+
+    <!-- 排序控制与即时搜索 -->
+    <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end">
+      <!-- 排序下拉框 -->
+      <div class="flex items-center gap-1">
+        <span class="text-xs text-base-content/60 hidden sm:inline">排序:</span>
+        <select 
+          x-model="sortBy" 
+          @change="applyFilter()" 
+          class="select select-bordered select-xs text-xs font-normal"
+        >
+          <option value="upgraded_hourly_desc">⚡ 升级后时薪最高 ($/h 优先)</option>
+          <option value="hourly_desc">💰 基础时薪最高 ($/h 优先)</option>
+          <option value="upgraded_revenue_desc">📦 升级单次收益最高 ($ 优先)</option>
+          <option value="single_desc">📦 基础单次收益最高 ($ 优先)</option>
+          <option value="time_asc">⏳ 基础周期最短 (快速收获)</option>
+          <option value="price_desc">🏷️ 单位现价最高</option>
+        </select>
+      </div>
+
+      <!-- HTMX 即时过滤搜索框 -->
+      <div class="w-48">
+        <div class="relative">
+          <input 
+            type="text" 
+            x-model="searchTerm"
+            @input.debounce.300ms="applyFilter()"
+            placeholder="搜索作物 (如 麦子)..." 
+            class="input input-xs input-bordered w-full pr-7 text-xs"
+          />
+          <i data-lucide="search" class="w-3.5 h-3.5 absolute right-2 top-1.5 text-base-content/40"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 作物核心收益数据表容器 (HTMX 动态局部替换目标) -->
+  {% include "farm/partials/crop_table.html" %}
+
+</div>
+
+<!-- 动态弹窗容器 -->
+<div id="history-modal-container"></div>
+
+<script>
+  // 静态作物收益元数据，供前端即时试算与联动
+  const CROPS_RAW_DATA = {{ crops | tojson | safe }};
+
+  function farmCalculatorApp() {
+    return {
+      allCropsList: CROPS_RAW_DATA,
+      selectedCropName: CROPS_RAW_DATA.length > 0 ? CROPS_RAW_DATA[0].name : '',
+      selectedCrop: null,
+      calcLands: 6,
+      calcHours: 24,
+      calcIsUpgraded: 'true',
+      category: {{ category | tojson | safe }},
+      sortBy: {{ sort_by | tojson | safe }},
+      searchTerm: {{ search | tojson | safe }},
+      calcResult: {
+        cycle_time: '0',
+        single_yield_count: 0,
+        single_yield_total: 0,
+        total_single_revenue: '0.00',
+        batches: 0,
+        period_revenue: '0.00',
+        hourly_rate: '0.00',
+      },
+
+      init() {
+        this.selectedCrop = this.allCropsList.find(c => c.name === this.selectedCropName) || this.allCropsList[0];
+        this.recalculate();
+      },
+
+      onCropChange() {
+        this.selectedCrop = this.allCropsList.find(c => c.name === this.selectedCropName) || this.selectedCrop;
+        this.recalculate();
+      },
+
+      recalculate() {
+        if (!this.selectedCrop) return;
+        const c = this.selectedCrop;
+        const lands = Math.max(1, parseInt(this.calcLands) || 1);
+        const hours = Math.max(0.5, parseFloat(this.calcHours) || 1.0);
+        const isUpgraded = (this.calcIsUpgraded === 'true' || this.calcIsUpgraded === true);
+
+        // 升级土地使生产周期时间变为 0.6 倍，产量变为 (净产量 * 3 + 2)
+        const time = isUpgraded ? c.upgraded_time : c.growth_time;
+        const unitPrice = c.price;
+        const yieldQty = isUpgraded ? (c.upgraded_yield || (c.net_yield * 3 + 2)) : c.net_yield;
+
+        // 单地块产值
+        const singleRevenue = yieldQty * unitPrice;
+
+        // 多地块单轮产值与总产量
+        const totalSingleRevenue = singleRevenue * lands;
+        const singleYieldTotal = yieldQty * lands;
+
+        // 挂机时长轮数
+        const batches = Math.floor(hours / time);
+        const periodRevenue = totalSingleRevenue * batches;
+        const hourlyRate = time > 0 ? (totalSingleRevenue / time) : 0;
+
+        this.calcResult = {
+          cycle_time: time,
+          single_yield_count: yieldQty,
+          single_yield_total: singleYieldTotal,
+          total_single_revenue: totalSingleRevenue.toFixed(2),
+          batches: batches,
+          period_revenue: periodRevenue.toFixed(2),
+          hourly_rate: hourlyRate.toFixed(2),
+        };
+      },
+
+      applyFilter() {
+        const url = `/tools/farm/table?category=${encodeURIComponent(this.category)}&sort_by=${encodeURIComponent(this.sortBy)}&search=${encodeURIComponent(this.searchTerm)}`;
+        htmx.ajax('GET', url, { target: '#crop-table-container', swap: 'outerHTML' });
+      }
+    };
+  }
+
+  // 外部表格操作按钮载入测算器快捷方式
+  window.loadCropIntoCalculator = function(cropName, price, growthTime, upgradedTime) {
+    const el = document.getElementById('farm-calculator-root');
+    if (el && el._x_dataStack) {
+      const alpineData = el._x_dataStack.find(d => d.selectedCropName !== undefined);
+      if (alpineData) {
+        const targetCrop = alpineData.allCropsList.find(c => c.name === cropName);
+        if (targetCrop) {
+          if (typeof price === 'number' && !Number.isNaN(price)) targetCrop.price = price;
+          if (typeof growthTime === 'number' && !Number.isNaN(growthTime)) targetCrop.growth_time = growthTime;
+          if (typeof upgradedTime === 'number' && !Number.isNaN(upgradedTime)) targetCrop.upgraded_time = upgradedTime;
+        }
+        alpineData.selectedCropName = cropName;
+        alpineData.onCropChange();
+        window.scrollTo({ top: 120, behavior: 'smooth' });
+      }
+    }
+  };
+</script>
+{% endblock %}
